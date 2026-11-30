@@ -210,7 +210,7 @@ async def test_the_flat_track_list_shows_title_and_artist() -> None:
     assert row["text"] == "Song\nBand"
     assert row["icon-id"] == "42"
     assert row["commonParams"] == {"track_id": "9"}
-    # presets are set from Music Assistant's player settings, so rows carry no data for saving one
+    # the actions of the preset buttons are added by the dispatcher (see with_preset_actions)
     assert "presetParams" not in row
     assert not any(name.startswith("set-preset") for name in page["base"]["actions"])
     assert page["window"] == {"windowStyle": "icon_list"}
@@ -759,3 +759,82 @@ async def test_an_anonymous_player_with_no_favorites_of_any_type_gets_only_the_h
     with browseuser.acting_as(SimpleNamespace(user_id="2")):  # type: ignore[arg-type]
         as_user = await handler._browse_library(_browse(0, 10, mode="favorites"))
     assert as_user["count"] == 8  # a user keeps the full menu, even with nothing favorited yet
+
+
+def test_the_play_button_on_a_track_outside_an_album_plays_it_now() -> None:
+    """As on LMS, Play starts the track, while a tap keeps adding it to the queue."""
+    play = bl.tracks_base_actions({})["play"]
+    assert play["cmd"] == ["playlistcontrol"]
+    assert play["itemsParams"] == "commonParams"
+    assert play["params"]["cmd"] == "load"
+    assert play["nextWindow"] == "nowPlaying"
+    # inside an album Play already loads the album from that song
+    assert bl.tracks_base_actions({"album_id": "4"})["play"]["itemsParams"] == "playallParams"
+
+
+def test_a_playable_list_gets_the_actions_of_the_preset_buttons() -> None:
+    """A held preset button saves the row's item: the base actions name it by commonParams."""
+    page = {"base": {"actions": bl.tracks_base_actions({})}, "item_loop": []}
+    bl.with_preset_actions(page)
+    actions = page["base"]["actions"]
+    assert actions["set-preset-1"] == {
+        "player": 0,
+        "cmd": ["jivefavorites", "set_preset"],
+        "itemsParams": "commonParams",
+        "params": {"key": 1},
+    }
+    # the tenth preset is key 0, as on LMS
+    assert actions["set-preset-0"]["params"] == {"key": 0}
+
+
+def test_rows_with_their_own_actions_get_preset_actions_with_their_item() -> None:
+    """Search All rows carry their own actions, so the item goes into the params."""
+    row = {
+        "commonParams": {"uri": "library://radio/7"},
+        "actions": {"play": {"cmd": ["playlistcontrol"], "params": {"cmd": "load"}}},
+    }
+    page = bl.with_preset_actions({"item_loop": [row]})
+    assert page["item_loop"][0]["actions"]["set-preset-3"]["params"] == {
+        "uri": "library://radio/7",
+        "key": 3,
+    }
+
+
+def test_a_menu_of_categories_gets_no_preset_actions() -> None:
+    """Only rows that play an item can be saved as a preset."""
+    page = bl._search_category_menu("x")
+    bl.with_preset_actions(page)
+    assert not any(
+        name.startswith("set-preset") for row in page["item_loop"] for name in row["actions"]
+    )
+
+
+async def test_browselibrary_answers_carry_the_preset_actions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dispatcher adds them to every list it answers."""
+    monkeypatch.setattr(haextras, "handle", AsyncMock(return_value=None))
+    handler = _dispatch_handler()
+    handler._browse_library = AsyncMock(
+        return_value={"base": {"actions": bl.tracks_base_actions({})}, "item_loop": []}
+    )
+    page = await handler(_command("browselibrary", "items", 0, 10, mode="tracks"))
+    assert "set-preset-1" in page["base"]["actions"]
+
+
+async def test_a_preset_that_is_not_set_has_no_menu_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty preset only keeps the place of the ones after it."""
+    monkeypatch.setattr(haextras, "menu_items", AsyncMock(return_value=[]))
+    handler = _dispatch_handler()
+    handler.provider.slimproto.cli._handle_menu = AsyncMock(
+        return_value={
+            "item_loop": [{"id": "preset_1", "text": ""}, {"id": "preset_2", "text": "Radio"}]
+        }
+    )
+    menu = await handler(_command("menu", 0, 100))
+    ids = [item["id"] for item in menu["item_loop"]]
+    assert "preset_1" not in ids
+    assert "preset_2" in ids
+    assert menu["count"] == len(ids)

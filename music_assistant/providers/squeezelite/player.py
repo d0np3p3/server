@@ -44,6 +44,7 @@ from .constants import (
     REPEATMODE_MAP,
     STATE_MAP,
 )
+from .constants import preset_count as device_preset_count
 
 if TYPE_CHECKING:
     from aioslimproto.client import SlimClient
@@ -91,6 +92,11 @@ def is_bridge_tool(device_model: str) -> bool:
     """Return True if the device is an LMS bridge tool for a device of another protocol."""
     device_model_lower = device_model.lower()
     return any(model in device_model_lower for model in BRIDGE_TOOL_MODELS)
+
+
+def is_empty_preset(preset: SlimPreset) -> bool:
+    """Return True for the stand-in of a preset that is not set."""
+    return not preset.uri
 
 
 class SqueezelitePlayer(PlayerProtocol):
@@ -205,6 +211,22 @@ class SqueezelitePlayer(PlayerProtocol):
         self._volume_tracking = True
         await self._restore_power()
 
+    @property
+    def preset_count(self) -> int:
+        """Return how many presets the device has (six on a Squeezebox Radio or Boom)."""
+        capabilities = getattr(self.client, "_capabilities", None) or {}
+        return device_preset_count(capabilities.get("Model"), self.client.device_type)
+
+    async def set_preset(self, slot: int, uri: str) -> None:
+        """
+        Store an item as one of the player's presets and hand the presets to the device.
+
+        :param slot: The number of the preset, from 1.
+        :param uri: The uri of the item.
+        """
+        self.mass.config.set_protocol_value(self.protocol_id, f"preset_{slot}", uri)
+        await self._set_preset_items()
+
     async def get_config_entries(self) -> list[ConfigEntry]:
         """Return all (provider/player specific) Config Entries for the player."""
         base_entries = await super().get_config_entries()
@@ -214,7 +236,13 @@ class SqueezelitePlayer(PlayerProtocol):
             presets.append(ConfigValueOption(playlist.uri, title=playlist.name))
         async for radio in self.mass.music.radio.iter_library_items(True):
             presets.append(ConfigValueOption(radio.uri, title=radio.name))
-        preset_count = 10
+        # a preset saved on the device (holding its preset button) can be any item, such as a
+        # track or an album: it is offered too, so the setting shows it instead of an empty choice
+        offered = {option.value for option in presets}
+        for preset in self.client.presets:
+            if preset.uri and preset.uri not in offered and "://" in preset.uri:
+                presets.append(ConfigValueOption(preset.uri, title=preset.text))
+                offered.add(preset.uri)
         preset_entries = [
             ConfigEntry(
                 key=f"preset_{index}",
@@ -225,7 +253,7 @@ class SqueezelitePlayer(PlayerProtocol):
                 category="presets",
                 required=False,
             )
-            for index in range(1, preset_count + 1)
+            for index in range(1, self.preset_count + 1)
         ]
         return [
             *base_entries,
@@ -571,7 +599,8 @@ class SqueezelitePlayer(PlayerProtocol):
             preset_index = int(preset_id) - 1
             if len(self.client.presets) >= preset_index + 1:
                 preset = self.client.presets[preset_index]
-                await self.mass.player_queues.play_media(queue.queue_id, preset.uri)
+                if not is_empty_preset(preset):
+                    await self.mass.player_queues.play_media(queue.queue_id, preset.uri)
         elif event_data == "button repeat" or event_data.startswith("playlist repeat"):
             # a client such as a WiiM sends the mode it wants as its LMS number; a button,
             # or a request without a number, cycles through the modes
@@ -676,7 +705,7 @@ class SqueezelitePlayer(PlayerProtocol):
     async def _set_preset_items(self) -> None:
         """Set the presets for a player."""
         preset_items: list[SlimPreset] = []
-        for preset_index in range(1, 11):
+        for preset_index in range(1, self.preset_count + 1):
             if preset_conf := self.mass.config.get_protocol_value(
                 self.protocol_id, f"preset_{preset_index}"
             ):
@@ -710,7 +739,11 @@ class SqueezelitePlayer(PlayerProtocol):
                         )
                     )
             else:
-                break
+                # a preset that is not set keeps its place, so the presets after it stay on their
+                # own buttons (an empty uri marks it; see is_empty_preset)
+                preset_items.append(SlimPreset(uri="", text="", icon=""))
+        while preset_items and is_empty_preset(preset_items[-1]):
+            preset_items.pop()
         self.client.presets = preset_items
 
     async def _set_display(self) -> None:

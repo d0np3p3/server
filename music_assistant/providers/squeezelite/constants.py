@@ -20,6 +20,10 @@ CONF_STORED_POWER = "stored_power"
 # category for caching previous player state (bumped to invalidate old format)
 CACHE_CATEGORY_PREV_STATE = 1
 
+# A Squeezebox Radio and a Boom have six preset buttons; every other player gets ten presets
+MAX_PRESETS = 10
+SIX_PRESET_MODELS = frozenset({"baby", "boom"})
+
 DEFAULT_PLAYER_VOLUME = 20
 DEFAULT_VISUALIZATION = SlimVisualisationType.NONE
 
@@ -53,3 +57,15 @@ CONF_ENTRY_VISUALIZATION = ConfigEntry(
     advanced=True,
     depends_on=CONF_DISPLAY,
 )
+
+
+def preset_count(model: str | None, device_type: str | None) -> int:
+    """
+    Return how many presets a device has.
+
+    :param model: The Model the device reports in its capabilities (e.g. "baby" for a Radio).
+    :param device_type: The device type of its HELO message (e.g. "boom").
+    """
+    if model in SIX_PRESET_MODELS or device_type in SIX_PRESET_MODELS:
+        return 6
+    return MAX_PRESETS

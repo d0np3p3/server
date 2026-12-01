@@ -341,6 +341,8 @@ def tracks_base_actions(
             "nextWindow": "refresh",
             "params": {**ctx, "cmd": "add"},
         }
+    # the Play button plays the track now, as on LMS; the tap above keeps adding it to the queue
+    play_action = {**go_action, "nextWindow": "nowPlaying", "params": {**ctx, "cmd": "load"}}
     # _index/_quantity mirror this listing's pagination. The rest comes from the original kwargs, so
     # playlist/podcast/search listings keep their container id or filter; "performance" is passed
     # only when present.
@@ -360,7 +362,7 @@ def tracks_base_actions(
         # (playlistcontrol album_id cmd:load play_index sort:albumtrack, no track_id). Only used
         # with an album context.
         "go": go_action,
-        "play": go_action,
+        "play": go_action if has_album_context else play_action,
         "add": {
             "player": 0,
             "cmd": ["playlistcontrol"],

@@ -1721,6 +1721,7 @@ class BrowseLibraryHandler:
             self._push_queue_update,
             self._alarm_sound_start,
             self._alarm_sound_stop,
+            self._alarm_sound_keep,
         )
 
     async def __call__(self, slim_command: SlimCLICommand) -> Any:
@@ -2413,6 +2414,15 @@ class BrowseLibraryHandler:
         await self.mass.players.cmd_volume_set(self._mass_player_id(player_id), volume)
         # a station that was about to start its next track can start it after the stop: look again
         self.mass.create_task(self._alarm_sound_still_playing(player_id))
+
+    async def _alarm_sound_keep(self, player_id: str) -> None:
+        """
+        Let the alarm sound play on: the device dismissed its alarm and asked to keep what plays.
+
+        :param player_id: The device whose alarm was dismissed.
+        """
+        # forgetting the volume from before the alarm is all: nothing is stopped or put back
+        self._alarm_volume_before.pop(player_id, None)
 
     async def _alarm_sound_still_playing(self, player_id: str) -> None:
         """

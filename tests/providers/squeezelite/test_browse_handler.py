@@ -1133,3 +1133,42 @@ async def test_a_preset_that_is_not_set_is_reported_as_undefined() -> None:
     result = await handler._handle_queue_status(_status_cmd("-", 1, menu="menu"))
     assert result["preset_loop"] == [0, 1, 0]
     assert result["preset_data"] == [{}, {"URL": "1"}, {}]
+
+
+def _sounds_handler() -> Any:
+    handler = _handler()
+    client = SimpleNamespace(play_url=AsyncMock())
+    handler.provider.slimproto = SimpleNamespace(
+        cli=handler.cli,
+        get_player=lambda _id: client,
+        ip_address="192.168.0.5",
+    )
+    handler.cli.cli_port_json = 9000
+    return handler
+
+
+async def test_sounds_and_effects_lists_the_categories_and_their_sounds() -> None:
+    """Masounds items answers the categories, and with a category its sounds."""
+    handler = _sounds_handler()
+    categories = await handler._dispatch(_cmd("masounds", "items", menu=1))
+    assert len(categories["item_loop"]) == 4
+    natural = await handler._dispatch(_cmd("masounds", "items", menu=1, category="natural"))
+    assert "River" in [row["text"] for row in natural["item_loop"]]
+
+
+async def test_choosing_a_sound_plays_it_on_the_device() -> None:
+    """The device plays it from the server's web port, as Lyrion's devices do."""
+    handler = _sounds_handler()
+    assert await handler._dispatch(_cmd("masounds", "play", path="natural/river.mp3")) == {}
+    client = handler.provider.slimproto.get_player(PLAYER)
+    assert client.play_url.await_args.args[0] == (
+        "http://192.168.0.5:9000/plugins/sounds/audio/natural/river.mp3"
+    )
+    assert client.play_url.await_args.kwargs["metadata"] == {"title": "River"}
+
+
+async def test_a_path_that_is_not_a_sound_plays_nothing() -> None:
+    """Only the sounds of the catalogue are played."""
+    handler = _sounds_handler()
+    await handler._dispatch(_cmd("masounds", "play", path="../../etc/passwd"))
+    handler.provider.slimproto.get_player(PLAYER).play_url.assert_not_called()

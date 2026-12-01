@@ -426,7 +426,8 @@ def test_the_home_menu_has_now_playing_my_music_and_the_alarm_entry() -> None:
     modes = {
         item["actions"]["go"]["params"]["mode"]
         for item in menu["item_loop"]
-        if item.get("node") == "myMusic" and "actions" in item
+        if item.get("node") == "myMusic"
+        and item.get("actions", {}).get("go", {}).get("cmd") == ["browselibrary", "items"]
     }
     assert modes == {
         "artists",
@@ -863,3 +864,11 @@ def test_without_presets_there_is_no_presets_node() -> None:
     """An empty node is not shown."""
     assert bl.presets_node([]) == []
     assert bl.presets_node([{"id": "preset_1", "text": ""}]) == []
+
+
+def test_sounds_and_effects_is_an_app_as_on_lyrion() -> None:
+    """The device lists an app under My Apps, as it does Lyrion's Sounds & Effects plugin."""
+    sounds_item = next(i for i in bl.get_menu()["item_loop"] if i["id"] == "sounds")
+    assert sounds_item["isApp"] == 1
+    assert sounds_item["node"] == "home"
+    assert sounds_item["actions"]["go"]["cmd"] == ["masounds", "items"]

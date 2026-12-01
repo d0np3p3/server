@@ -250,11 +250,27 @@ async def fetch(mass: MusicAssistant, path: str) -> bytes:
             f"{SOUNDS_HOST}/{path}", timeout=aiohttp.ClientTimeout(FETCH_TIMEOUT_SECONDS)
         ) as reply:
             reply.raise_for_status()
-            content = await reply.content.read(MAX_FILE_BYTES + 1)
-        if not content or len(content) > MAX_FILE_BYTES:
-            raise aiohttp.ClientPayloadError(f"the sound {path} is not a sound file")
+            content = await read_limited(reply, MAX_FILE_BYTES)
+        if not content:
+            raise aiohttp.ClientPayloadError(f"the sound {path} is empty")
         await asyncio.to_thread(_write, file, content)
         return content
+
+
+async def read_limited(reply: aiohttp.ClientResponse, limit: int) -> bytes:
+    """
+    Return the whole body of a reply.
+
+    :param reply: The reply.
+    :param limit: The most bytes it may have.
+    :raises aiohttp.ClientPayloadError: When the body is larger.
+    """
+    content = bytearray()
+    async for chunk in reply.content.iter_chunked(64 * 1024):
+        content += chunk
+        if len(content) > limit:
+            raise aiohttp.ClientPayloadError(f"{reply.url} is larger than {limit} bytes")
+    return bytes(content)
 
 
 def loopable(content: bytes) -> bytes:

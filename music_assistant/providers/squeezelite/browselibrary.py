@@ -63,6 +63,7 @@ from . import (
     applets,
     browseuser,
     devicestatus,
+    firmware,
     haextras,
     sounds,
 )  # HA-EXTRAS
@@ -1914,6 +1915,7 @@ class BrowseLibraryHandler:
             return haextras_reply  # HA-EXTRAS
 
         handlers = {
+            "firmwareupgrade": self._handle_firmwareupgrade,
             "playlistcontrol": self._handle_playlistcontrol,
             "trackinfo": self._handle_trackinfo,
             "albuminfo": self._handle_albuminfo,
@@ -3245,6 +3247,28 @@ class BrowseLibraryHandler:
                 )
             )
         return result
+
+    async def _handle_firmwareupgrade(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Offer the community firmware to a device, as Lyrion does, when it is on (see firmware.py).
+
+        :param slim_command: The device's query, with its machine and firmwareVersion.
+        :raises NotImplementedError: When community firmware is off, so the built-in answers that there is none.
+        """
+        if (store := self._firmware_store()) is None:
+            raise NotImplementedError
+        kwargs = slim_command.kwargs
+        machine = kwargs.get("machine")
+        version = kwargs.get("firmwareVersion")
+        return store.answer(
+            str(machine) if machine is not None else None,
+            str(version) if version is not None else None,
+        )
+
+    def _firmware_store(self) -> firmware.FirmwareStore | None:
+        """Return the community firmware the devices are offered, None when it is off."""
+        store = getattr(self.provider, "firmware", None)
+        return store if isinstance(store, firmware.FirmwareStore) and store.enabled else None
 
     def _mark_empty_presets(self, player_id: str | None, result: dict[str, Any]) -> None:
         """

@@ -10,7 +10,7 @@ from aioslimproto.models import EventType as SlimEventType
 from aioslimproto.models import PlayerState as SlimPlayerState
 from aioslimproto.models import SlimEvent
 from aioslimproto.server import SlimServer
-from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
 from music_assistant_models.enums import ConfigEntryType, EventType, ProtocolRole
 from music_assistant_models.errors import MusicAssistantError, SetupFailedError
 
@@ -18,7 +18,7 @@ from music_assistant.constants import CONF_PORT, VERBOSE_LOG_LEVEL
 from music_assistant.helpers.util import is_port_in_use
 from music_assistant.models.player_provider import PlayerProvider
 
-from . import applets, haextras, sounds  # HA-EXTRAS
+from . import applets, firmware, haextras, sounds  # HA-EXTRAS
 from .browselibrary import BrowseLibraryHandler, handle_root_redirect, make_icon_routes
 from .constants import (
     CACHE_CATEGORY_PREV_STATE,
@@ -52,6 +52,8 @@ class SqueezelitePlayerProvider(PlayerProvider):
     browse_handler: BrowseLibraryHandler
     _unsub_queue_updated: Callable[[], None] | None = None
     _unsub_timeline_rate: Callable[[], None] | None = None
+    # the community firmware offered to Squeezebox Radio, Touch and Controller devices (firmware.py)
+    firmware: firmware.FirmwareStore | None = None
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return Config entries to setup this provider."""
@@ -78,6 +80,17 @@ class SqueezelitePlayerProvider(PlayerProvider):
                 key=CONF_PORT,
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_SLIMPROTO_PORT,
+            ),
+            ConfigEntry(
+                key=firmware.CONF_COMMUNITY_FIRMWARE,
+                type=ConfigEntryType.STRING,
+                default_value=firmware.CHANNEL_OFF,
+                options=[
+                    ConfigValueOption(firmware.CHANNEL_OFF),
+                    ConfigValueOption(firmware.CHANNEL_STABLE),
+                    ConfigValueOption(firmware.CHANNEL_BETA),
+                ],
+                advanced=True,
             ),
         )
 
@@ -110,6 +123,10 @@ class SqueezelitePlayerProvider(PlayerProvider):
         # resolving real album art needs self.mass, and aiohttp route handlers only
         # receive the request. See make_icon_routes in browselibrary.py.
         icon_handler, unmatched_handler = make_icon_routes(self.mass)
+        self.firmware = firmware.FirmwareStore(
+            self.mass, cast("str", self.config.get_value(firmware.CONF_COMMUNITY_FIRMWARE))
+        )
+        await self.firmware.setup()
         self.browse_handler = BrowseLibraryHandler(self)
         self.slimproto = SlimServer(
             cli_port=telnet_port or None,
@@ -131,6 +148,8 @@ class SqueezelitePlayerProvider(PlayerProvider):
                 **haextras.routes(self.mass),  # HA-EXTRAS
                 # the sounds of Sounds & Effects, as Lyrion serves them
                 **sounds.routes(self.mass),
+                # the community firmware, as Lyrion serves it
+                **self.firmware.routes(),
                 # Lowest priority - only reached if nothing above matches.
                 # See handle_unmatched's own docstring (in browselibrary.py,
                 # the function this closure wraps) for why this exists.

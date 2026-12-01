@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Self
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any, Self, cast
+from unittest.mock import MagicMock
 
 import aiohttp
 import pytest
@@ -25,9 +26,17 @@ def _id3(body: bytes) -> bytes:
 
 
 class _Reply:
+    """A reply whose body arrives in small chunks, as a large file does."""
+
     def __init__(self, content: bytes, status: int = 200) -> None:
-        self.content = SimpleNamespace(read=AsyncMock(return_value=content))
+        self.content = SimpleNamespace(iter_chunked=self._chunks)
         self.status = status
+        self.url = "https://example.invalid/file"
+        self._body = content
+
+    async def _chunks(self, _size: int) -> AsyncIterator[bytes]:
+        for start in range(0, len(self._body), 7):
+            yield self._body[start : start + 7]
 
     def raise_for_status(self) -> None:
         if self.status >= 400:
@@ -168,3 +177,10 @@ async def test_an_unknown_sound_is_not_found(tmp_path: Path) -> None:
     """The route serves the sounds of the catalogue only."""
     status, _body = await _serve(tmp_path, "natural/nothing.mp3")
     assert status == 404
+
+
+async def test_a_reply_larger_than_the_limit_is_refused() -> None:
+    """A file far larger than a sound is not one, and is not kept."""
+    with pytest.raises(aiohttp.ClientPayloadError):
+        await sounds.read_limited(cast("Any", _Reply(b"x" * 100)), 50)
+    assert await sounds.read_limited(cast("Any", _Reply(b"x" * 50)), 50) == b"x" * 50

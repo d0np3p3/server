@@ -48,6 +48,7 @@ from .constants import (
     REPEATMODE_BY_LMS_VALUE,
     REPEATMODE_MAP,
     SAMPLE_RATES,
+    SIX_PRESET_MODELS,
     STATE_MAP,
 )
 
@@ -218,6 +219,12 @@ class SqueezelitePlayer(PlayerProtocol):
         # here on a change is kept for the next connect
         self._power_tracking = PlayerFeature.POWER in self.supported_features
 
+    @property
+    def preset_count(self) -> int:
+        """Return how many presets the device has: six on a Squeezebox Radio or Boom, else ten."""
+        model = (getattr(self.client, "_capabilities", None) or {}).get("Model")
+        return 6 if {model, self.client.device_type} & SIX_PRESET_MODELS else 10
+
     async def get_config_entries(self) -> list[ConfigEntry]:
         """Return all (provider/player specific) Config Entries for the player."""
         base_entries = await super().get_config_entries()
@@ -227,7 +234,6 @@ class SqueezelitePlayer(PlayerProtocol):
             presets.append(ConfigValueOption(playlist.uri, title=playlist.name))
         async for radio in self.mass.music.radio.iter_library_items(True):
             presets.append(ConfigValueOption(radio.uri, title=radio.name))
-        preset_count = 10
         preset_entries = [
             ConfigEntry(
                 key=f"preset_{index}",
@@ -238,7 +244,7 @@ class SqueezelitePlayer(PlayerProtocol):
                 category="presets",
                 required=False,
             )
-            for index in range(1, preset_count + 1)
+            for index in range(1, self.preset_count + 1)
         ]
         return [
             *base_entries,
@@ -517,7 +523,8 @@ class SqueezelitePlayer(PlayerProtocol):
             preset_index = int(preset_id) - 1
             if len(self.client.presets) >= preset_index + 1:
                 preset = self.client.presets[preset_index]
-                await self.mass.player_queues.play_media(queue.queue_id, preset.uri)
+                if preset.uri:  # not a preset that is not set
+                    await self.mass.player_queues.play_media(queue.queue_id, preset.uri)
         elif event_data == "button repeat" or event_data.startswith("playlist repeat"):
             # a client such as a WiiM sends the mode it wants as its LMS number; a button,
             # or a request without a number, cycles through the modes
@@ -622,7 +629,7 @@ class SqueezelitePlayer(PlayerProtocol):
     async def _set_preset_items(self) -> None:
         """Set the presets for a player."""
         preset_items: list[SlimPreset] = []
-        for preset_index in range(1, 11):
+        for preset_index in range(1, self.preset_count + 1):
             if preset_conf := self.mass.config.get_protocol_value(
                 self.protocol_id, f"preset_{preset_index}"
             ):
@@ -656,7 +663,11 @@ class SqueezelitePlayer(PlayerProtocol):
                         )
                     )
             else:
-                break
+                # a preset that is not set keeps its place (with no uri), so the presets after it
+                # stay on their own buttons
+                preset_items.append(SlimPreset(uri="", text="", icon=""))
+        while preset_items and not preset_items[-1].uri:
+            preset_items.pop()
         self.client.presets = preset_items
 
     async def _set_display(self) -> None:

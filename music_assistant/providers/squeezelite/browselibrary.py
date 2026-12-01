@@ -1631,6 +1631,28 @@ MY_MUSIC_NODE = [
 ]
 
 
+# The node the presets are listed in: last in My Music, where Lyrion lists no presets at all
+PRESETS_NODE = {
+    "node": "myMusic",
+    "id": "myMusicPresets",
+    "text": "Presets",
+    "icon": _menu_icon("icon_favorites_remote"),
+    "isANode": 1,
+    "weight": 95,
+}
+
+
+def presets_node(preset_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Return the player's presets as the menu items of their own node in My Music, or nothing when none is set.
+
+    :param preset_rows: aioslimproto's menu items of the presets.
+    """
+    # a preset that is not set only keeps the place of the ones after it: no menu entry
+    rows = [{**row, "node": PRESETS_NODE["id"]} for row in preset_rows if row.get("text")]
+    return [dict(PRESETS_NODE), *rows] if rows else []
+
+
 # Home-menu shortcut to Now Playing. JiveLite's NowPlayingApplet adds an item with this id itself,
 # but only for skins that set NOWPLAYING_MENU; menu items are keyed by id, so a client that already
 # has one replaces it instead of showing a duplicate. The item-level nextWindow does the navigation
@@ -1761,8 +1783,9 @@ class BrowseLibraryHandler:
             # The presets are aioslimproto's own menu items (node myMusic, weight 35, so they list
             # ahead of ours).
             presets = await self._slimproto.cli._handle_menu(slim_command.player_id)
-            menu["item_loop"] = [*menu["item_loop"], *presets["item_loop"]]
-            menu["count"] += len(presets["item_loop"])
+            preset_rows = presets_node(presets["item_loop"])
+            menu["item_loop"] = [*menu["item_loop"], *preset_rows]
+            menu["count"] += len(preset_rows)
             haextras_items = await haextras.menu_items(
                 self.mass, slim_command.player_id
             )  # HA-EXTRAS
@@ -2999,6 +3022,7 @@ class BrowseLibraryHandler:
         result = await self._queue_status(slim_command)
         if not result.get("item_loop"):
             result.pop("item_loop", None)
+        self._mark_empty_presets(slim_command.player_id, result)
         result.update(self._device_reports.status_fields(slim_command.player_id))
         if self._has_alarm_clock(slim_command.player_id):
             # the time of the next alarm: the device keeps it and rings by itself when it is due
@@ -3010,6 +3034,26 @@ class BrowseLibraryHandler:
                 )
             )
         return result
+
+    def _mark_empty_presets(self, player_id: str | None, result: dict[str, Any]) -> None:
+        """
+        Report a preset that is not set as undefined in the status, as LMS does.
+
+        The device then answers its button with a bump instead of sending a press that plays nothing.
+
+        :param player_id: The device.
+        :param result: The status response; its preset_loop and preset_data are changed in place.
+        """
+        player = self._slimproto.get_player(player_id) if player_id else None
+        preset_loop = result.get("preset_loop")
+        if player is None or not isinstance(preset_loop, list):
+            return
+        preset_data = result.get("preset_data")
+        for index, preset in enumerate(player.presets[: len(preset_loop)]):
+            if not preset.uri:
+                preset_loop[index] = 0
+                if isinstance(preset_data, list) and index < len(preset_data):
+                    preset_data[index] = {}
 
     async def _queue_status(self, slim_command: SlimCLICommand) -> dict[str, Any]:
         """

@@ -57,7 +57,15 @@ from music_assistant.controllers.player_queues.helpers import committed_index
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 from music_assistant.helpers import datetime as mass_datetime
 
-from . import alarmclock, alarmring, applets, browseuser, devicestatus, haextras  # HA-EXTRAS
+from . import (
+    alarmclock,
+    alarmring,
+    applets,
+    browseuser,
+    devicestatus,
+    haextras,
+    sounds,
+)  # HA-EXTRAS
 
 if TYPE_CHECKING:
     from aioslimproto import SlimServer
@@ -1668,6 +1676,18 @@ MY_MUSIC_NODE = [
             "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "favorites"}}
         },
     },
+    {
+        # Lyrion's Sounds & Effects plugin: nature sounds, musical loops, effects and alarm tones. Like a Lyrion
+        # plugin it is an app (isApp), which the device lists under My Apps
+        "node": "home",
+        "id": "sounds",
+        "isApp": 1,
+        "text": "Sounds & Effects",
+        "homeMenuText": "Sounds & Effects",
+        "icon": _menu_icon("icon_internet_radio_remote"),
+        "weight": 85,
+        "actions": {"go": {"cmd": ["masounds", "items"], "params": {"menu": 1}}},
+    },
     # Not included: Settings, Random Mix and plugin-contributed entries (TuneIn etc.), which map to
     # separate MA subsystems.
 ]
@@ -1922,6 +1942,9 @@ class BrowseLibraryHandler:
             # LMS's no-op, sent by the queue view's "Clear Playlist" Cancel row. aioslimproto has no
             # handler, so without this a plain "never mind" tap would surface as an error.
             return None
+
+        if command == "masounds":
+            return await self._handle_sounds(slim_command)
 
         if command == "jivefavorites" and list(slim_command.args[:1]) == ["set_preset"]:
             await self._handle_set_preset(slim_command)
@@ -2239,6 +2262,37 @@ class BrowseLibraryHandler:
 
         return
 
+    async def _handle_sounds(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Answer My Music > Sounds & Effects: its categories, the sounds of one, or play one.
+
+        :param slim_command: masounds items (with a category, or none), or masounds play with the sound's path.
+        """
+        args = slim_command.args
+        kwargs = slim_command.kwargs
+        if args[:1] == ["play"]:
+            if (path := sounds.sound_path(str(kwargs.get("path") or ""))) is not None:
+                await self._play_sound(str(slim_command.player_id), path)
+            return {}
+        if category := kwargs.get("category"):
+            return sounds.sounds_menu(str(category))
+        return sounds.categories_menu()
+
+    async def _play_sound(self, player_id: str, path: str) -> None:
+        """
+        Play a sound of Sounds & Effects on a device, in a loop until it is stopped.
+
+        The device plays it from the server's web port, outside Music Assistant's queue, as Lyrion does.
+
+        :param player_id: The device.
+        :param path: The sound's path.
+        """
+        if (client := self._slimproto.get_player(player_id)) is None:
+            return
+        url = sounds.sound_url(self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path)
+        metadata = cast("Any", {"title": sounds.TITLES[path]})
+        await client.play_url(url, mime_type="audio/mpeg", metadata=metadata)
+
     async def _handle_set_preset(self, slim_command: SlimCLICommand) -> None:
         """
         Save an item as a preset of the player, which the device asks for when a preset button is held.
@@ -2497,21 +2551,32 @@ class BrowseLibraryHandler:
 
     async def _alarm_sound_start(self, player_id: str) -> None:
         """
-        Play the player's first preset at the alarm volume.
+        Play the sound of the alarm that is going off at the alarm volume: by default the player's first preset.
 
-        Nothing is played when the first preset is not set or does not play: the device sounds its own alarm tone
-        when no stream has started after about a minute.
+        Nothing is played for an alarm set to the device's own tone, or when there is no sound: the device sounds its
+        own alarm tone when no stream has started after about a minute.
 
         :param player_id: The device whose alarm is going off.
         """
-        uri = self.mass.config.get_protocol_value(player_id, alarmclock.ALARM_PRESET_KEY)
+        ring = self._alarm_ringer.ring_of(player_id)
+        sound = (
+            alarmclock.AlarmBook.load(self.mass, player_id).sound_of(ring.alarm_id) if ring else ""
+        )
+        if sound == alarmclock.BUILTIN_SOUND:
+            logger.info("Alarm of %s: set to the device's own tone", player_id)
+            return
+        path = sounds.sound_path(sound)
+        uri = sound or self.mass.config.get_protocol_value(player_id, alarmclock.ALARM_PRESET_KEY)
         if not uri or (mass_player := self.mass.players.get_player(player_id)) is None:
             logger.info("Alarm of %s: no sound to play, the device rings by itself", player_id)
             return
         self._alarm_volume_before.setdefault(player_id, int(mass_player.volume_level or 0))
         await self.mass.players.cmd_power(player_id, True)
         await self.mass.players.cmd_volume_set(player_id, alarmclock.ALARM_VOLUME)
-        await self.mass.player_queues.play_media(player_id, str(uri))
+        if path is not None:
+            await self._play_sound(player_id, path)
+        else:
+            await self.mass.player_queues.play_media(player_id, str(uri))
 
     async def _alarm_sound_stop(self, player_id: str) -> None:
         """
@@ -2580,8 +2645,12 @@ class BrowseLibraryHandler:
             await self._alarm_ringer.on_device_message(player_id, kwargs)
             return {}
         alarm = book.get(kwargs.get("id"))
+        if command == "jiveupdatealarm" and alarm is not None:
+            if "sound" in kwargs:
+                return alarmclock.sound_menu(alarm, book.sound_of(alarm.id), kwargs.get("category"))
+            return alarmclock.update_menu(alarm, book.sound_of(alarm.id))
         if command == "jiveupdatealarm":
-            return alarmclock.update_menu(alarm) if alarm else alarmclock.settings_menu(book)
+            return alarmclock.settings_menu(book)
         if command == "jiveupdatealarmdays":
             return alarmclock.days_menu(alarm) if alarm else alarmclock.settings_menu(book)
         answer = alarmclock.alarm_command(book, list(slim_command.args), dict(kwargs), now)

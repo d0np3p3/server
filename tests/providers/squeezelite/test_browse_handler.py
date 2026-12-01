@@ -1138,6 +1138,7 @@ def _sounds_handler() -> Any:
         ip_address="192.168.0.5",
     )
     handler.cli.cli_port_json = 9000
+    handler.mass.players.cmd_stop = AsyncMock()
     return handler
 
 
@@ -1159,6 +1160,18 @@ async def test_choosing_a_sound_plays_it_on_the_device() -> None:
         "http://192.168.0.5:9000/plugins/sounds/audio/natural/river.mp3"
     )
     assert client.play_url.await_args.kwargs["metadata"] == {"title": "River"}
+    # a playing queue is stopped first, or it would restart for a lost stream and replace the sound
+    handler.mass.players.cmd_stop.assert_awaited_once_with(PLAYER)
+
+
+async def test_a_preview_plays_the_sound_once() -> None:
+    """The alarm sound screen previews a sound with once:1, which does not loop."""
+    handler = _sounds_handler()
+    await handler._dispatch(_cmd("masounds", "play", path="alarm/ringtone.mp3", once=1))
+    client = handler.provider.slimproto.get_player(PLAYER)
+    assert client.play_url.await_args.args[0].endswith(
+        "/plugins/sounds/audio/alarm/ringtone.mp3?loop=0"
+    )
 
 
 async def test_a_path_that_is_not_a_sound_plays_nothing() -> None:

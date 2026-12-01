@@ -604,6 +604,12 @@ def test_a_category_lists_its_sounds_with_the_chosen_one_ticked() -> None:
     ringtone = next(row for row in rows if row["text"] == "Ringtone")
     assert ringtone["radio"] == 1
     assert ringtone["actions"]["do"]["params"] == {"id": "a1", "url": "loop://alarm/ringtone.mp3"}
+    # Play on the row previews it once, as the device asks with a "preview" action
+    assert ringtone["actions"]["preview"] == {
+        "player": 0,
+        "cmd": ["masounds", "play"],
+        "params": {"path": "alarm/ringtone.mp3", "once": 1},
+    }
     assert sum(row["radio"] for row in rows) == 1
 
 
@@ -678,9 +684,9 @@ async def test_an_alarm_set_to_a_sound_plays_it_in_a_loop() -> None:
     )
     handler.mass.players.cmd_volume_set.assert_awaited_once_with("p1", ac.ALARM_VOLUME)
     handler.mass.player_queues.play_media.assert_not_called()
-    # stopping it works as for any alarm sound
+    # stopping it works as for any alarm sound (the first stop is the queue's, before the sound)
     await bl.BrowseLibraryHandler._alarm_sound_stop(handler, "p1")
-    handler.mass.players.cmd_stop.assert_awaited_once_with("p1")
+    assert handler.mass.players.cmd_stop.await_count == 2
 
 
 async def test_an_alarm_set_to_the_device_tone_plays_nothing() -> None:

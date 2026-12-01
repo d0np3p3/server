@@ -179,15 +179,16 @@ def sound_path(value: str | None) -> str | None:
     return path if path in TITLES else None
 
 
-def sound_url(ip_address: str, port: int | None, path: str) -> str:
+def sound_url(ip_address: str, port: int | None, path: str, loop: bool = True) -> str:
     """
     Return the address a device plays a sound from.
 
     :param ip_address: The address of the server's web port, as the device reaches it.
     :param port: The server's web port.
     :param path: The sound's path.
+    :param loop: Whether the sound plays over and over (False plays it once, to preview it).
     """
-    return f"http://{ip_address}:{port}{AUDIO_PATH}{path}"
+    return f"http://{ip_address}:{port}{AUDIO_PATH}{path}{'' if loop else '?loop=0'}"
 
 
 def categories_menu() -> dict[str, Any]:

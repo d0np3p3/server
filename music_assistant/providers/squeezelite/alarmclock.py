@@ -360,17 +360,25 @@ def sound_menu(alarm: Alarm, sound: str, category: Any = None) -> dict[str, Any]
     """
 
     def choice(title: str, value: str) -> dict[str, Any]:
+        actions: dict[str, Any] = {
+            "do": {
+                "player": 0,
+                "cmd": ["alarm", "update"],
+                "params": {"id": alarm.id, "url": value or "0"},
+            }
+        }
+        if path := sounds.sound_path(value):
+            # the device plays this when Play is pressed on the row, so a sound can be heard before it is chosen
+            actions["preview"] = {
+                "player": 0,
+                "cmd": ["masounds", "play"],
+                "params": {"path": path, "once": 1},
+            }
         return {
             "text": title,
             "radio": int(value == sound),
             "onClick": "refreshOrigin",
-            "actions": {
-                "do": {
-                    "player": 0,
-                    "cmd": ["alarm", "update"],
-                    "params": {"id": alarm.id, "url": value or "0"},
-                }
-            },
+            "actions": actions,
         }
 
     if category:

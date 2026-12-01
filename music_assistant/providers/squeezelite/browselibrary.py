@@ -2282,13 +2282,13 @@ class BrowseLibraryHandler:
         kwargs = slim_command.kwargs
         if args[:1] == ["play"]:
             if (path := sounds.sound_path(str(kwargs.get("path") or ""))) is not None:
-                await self._play_sound(str(slim_command.player_id), path)
+                await self._play_sound(str(slim_command.player_id), path, not kwargs.get("once"))
             return {}
         if category := kwargs.get("category"):
             return sounds.sounds_menu(str(category))
         return sounds.categories_menu()
 
-    async def _play_sound(self, player_id: str, path: str) -> None:
+    async def _play_sound(self, player_id: str, path: str, loop: bool = True) -> None:
         """
         Play a sound of Sounds & Effects on a device, in a loop until it is stopped.
 
@@ -2296,10 +2296,16 @@ class BrowseLibraryHandler:
 
         :param player_id: The device.
         :param path: The sound's path.
+        :param loop: Whether it plays over and over (False plays it once, to preview it).
         """
         if (client := self._slimproto.get_player(player_id)) is None:
             return
-        url = sounds.sound_url(self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path)
+        # a queue that is playing is stopped first: it would take the device's switch to the sound for a
+        # lost stream and restart where it played, replacing the sound
+        await self.mass.players.cmd_stop(player_id)
+        url = sounds.sound_url(
+            self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path, loop
+        )
         metadata = cast("Any", {"title": sounds.TITLES[path]})
         await client.play_url(url, mime_type="audio/mpeg", metadata=metadata)
 

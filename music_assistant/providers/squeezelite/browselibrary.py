@@ -1710,9 +1710,33 @@ def presets_node(preset_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     :param preset_rows: aioslimproto's menu items of the presets.
     """
-    # a preset that is not set only keeps the place of the ones after it: no menu entry
-    rows = [{**row, "node": PRESETS_NODE["id"]} for row in preset_rows if row.get("text")]
+    # a preset that is not set only keeps the place of the ones after it: no menu entry; rows that are
+    # already in the node are taken as they are
+    rows = [
+        {**row, "node": PRESETS_NODE["id"]}
+        for row in preset_rows
+        if row.get("text") and row.get("id") != PRESETS_NODE["id"]
+    ]
     return [dict(PRESETS_NODE), *rows] if rows else []
+
+
+def group_presets(cli: Any) -> None:
+    """
+    Make aioslimproto's menu of a player's presets the Presets node, also where aioslimproto pushes it.
+
+    aioslimproto pushes its preset menu items to a device itself whenever the presets change (as a
+    menustatus "replace"), which would put them back first in My Music.
+
+    :param cli: aioslimproto's CLI, whose _handle_menu is wrapped.
+    """
+    builtin = cli._handle_menu
+
+    async def handle_menu(player_id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        menu = await builtin(player_id, *args, **kwargs)
+        rows = presets_node(menu.get("item_loop") or [])
+        return {**menu, "item_loop": rows, "count": len(rows)}
+
+    cli._handle_menu = handle_menu
 
 
 # Home-menu shortcut to Now Playing. JiveLite's NowPlayingApplet adds an item with this id itself,

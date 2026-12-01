@@ -872,3 +872,21 @@ def test_sounds_and_effects_is_an_app_as_on_lyrion() -> None:
     assert sounds_item["isApp"] == 1
     assert sounds_item["node"] == "home"
     assert sounds_item["actions"]["go"]["cmd"] == ["masounds", "items"]
+
+
+async def test_the_presets_aioslimproto_pushes_are_in_the_presets_node() -> None:
+    """Aioslimproto pushes its preset menu when the presets change; it must not put them first again."""
+    raw = {"item_loop": [{"id": "preset_1", "text": "Radio", "node": "myMusic", "weight": 35}]}
+    cli = SimpleNamespace(_handle_menu=AsyncMock(return_value=raw))
+    bl.group_presets(cli)
+    menu = await cli._handle_menu("p1")
+    assert [(row["id"], row["node"]) for row in menu["item_loop"]] == [
+        ("myMusicPresets", "myMusic"),
+        ("preset_1", "myMusicPresets"),
+    ]
+    assert menu["count"] == 2
+    # the home menu takes these rows again: still one Presets node
+    assert [row["id"] for row in bl.presets_node(menu["item_loop"])] == [
+        "myMusicPresets",
+        "preset_1",
+    ]

@@ -18,7 +18,7 @@ from music_assistant.constants import CONF_PORT, VERBOSE_LOG_LEVEL
 from music_assistant.helpers.util import is_port_in_use
 from music_assistant.models.player_provider import PlayerProvider
 
-from . import applets, haextras  # HA-EXTRAS
+from . import applets, haextras, sounds  # HA-EXTRAS
 from .browselibrary import BrowseLibraryHandler, handle_root_redirect, make_icon_routes
 from .constants import (
     CACHE_CATEGORY_PREV_STATE,
@@ -129,6 +129,8 @@ class SqueezelitePlayerProvider(PlayerProvider):
                 # the zip files of the applets offered to the devices' Applet Installer
                 applets.APPLET_ROUTE: applets.serve,
                 **haextras.routes(self.mass),  # HA-EXTRAS
+                # the sounds of Sounds & Effects, as Lyrion serves them
+                **sounds.routes(self.mass),
                 # Lowest priority - only reached if nothing above matches.
                 # See handle_unmatched's own docstring (in browselibrary.py,
                 # the function this closure wraps) for why this exists.

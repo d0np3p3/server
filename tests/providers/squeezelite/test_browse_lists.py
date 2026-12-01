@@ -759,3 +759,14 @@ async def test_an_anonymous_player_with_no_favorites_of_any_type_gets_only_the_h
     with browseuser.acting_as(SimpleNamespace(user_id="2")):  # type: ignore[arg-type]
         as_user = await handler._browse_library(_browse(0, 10, mode="favorites"))
     assert as_user["count"] == 8  # a user keeps the full menu, even with nothing favorited yet
+
+
+def test_the_play_button_on_a_track_outside_an_album_plays_it_now() -> None:
+    """As on LMS, Play starts the track, while a tap keeps adding it to the queue."""
+    play = bl.tracks_base_actions({})["play"]
+    assert play["cmd"] == ["playlistcontrol"]
+    assert play["itemsParams"] == "commonParams"
+    assert play["params"]["cmd"] == "load"
+    assert play["nextWindow"] == "nowPlaying"
+    # inside an album Play already loads the album from that song
+    assert bl.tracks_base_actions({"album_id": "4"})["play"]["itemsParams"] == "playallParams"

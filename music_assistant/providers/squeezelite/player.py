@@ -212,6 +212,16 @@ class SqueezelitePlayer(PlayerProtocol):
         model = (getattr(self.client, "_capabilities", None) or {}).get("Model")
         return 6 if {model, self.client.device_type} & SIX_PRESET_MODELS else 10
 
+    async def set_preset(self, slot: int, uri: str) -> None:
+        """
+        Store an item as one of the player's presets and hand the presets to the device.
+
+        :param slot: The number of the preset, from 1.
+        :param uri: The uri of the item.
+        """
+        self.mass.config.set_protocol_value(self.protocol_id, f"preset_{slot}", uri)
+        await self._set_preset_items()
+
     async def get_config_entries(self) -> list[ConfigEntry]:
         """Return all (provider/player specific) Config Entries for the player."""
         base_entries = await super().get_config_entries()
@@ -221,6 +231,13 @@ class SqueezelitePlayer(PlayerProtocol):
             presets.append(ConfigValueOption(playlist.uri, title=playlist.name))
         async for radio in self.mass.music.radio.iter_library_items(True):
             presets.append(ConfigValueOption(radio.uri, title=radio.name))
+        # a preset saved on the device (holding its preset button) can be any item, such as a
+        # track or an album: it is offered too, so the setting shows it instead of an empty choice
+        offered = {option.value for option in presets}
+        for preset in self.client.presets:
+            if preset.uri and preset.uri not in offered and "://" in preset.uri:
+                presets.append(ConfigValueOption(preset.uri, title=preset.text))
+                offered.add(preset.uri)
         preset_entries = [
             ConfigEntry(
                 key=f"preset_{index}",

@@ -181,6 +181,56 @@ def _standalone_actions(base_actions: dict[str, Any], item: dict[str, Any]) -> d
     return result
 
 
+# The list actions of the preset buttons and the key each sends; key 0 is the tenth preset, as on LMS
+PRESET_ACTIONS = tuple((f"set-preset-{key}", key) for key in range(10))
+# How a row names a library item, in the order the preset of a held button is looked for
+PRESET_ITEM_KEYS = (
+    ("track_id", "track"),
+    ("album_id", "album"),
+    ("playlist_id", "playlist"),
+    ("podcast_id", "podcast"),
+    ("artist_id", "artist"),
+)
+
+
+def with_preset_actions(page: Any) -> Any:
+    """
+    Add the actions a held preset button runs to the playable rows of a list, as LMS does.
+
+    The device then saves the row's item as that preset (jivefavorites set_preset).
+
+    :param page: A browse response; its base actions and its rows' own actions are extended. Anything
+        that is not a dict is returned as it is.
+    """
+    if not isinstance(page, dict):
+        return page
+    base_actions = (page.get("base") or {}).get("actions")
+    if base_actions and _is_playable(base_actions):
+        for name, key in PRESET_ACTIONS:
+            base_actions[name] = {
+                "player": 0,
+                "cmd": ["jivefavorites", "set_preset"],
+                "itemsParams": "commonParams",
+                "params": {"key": key},
+            }
+    for item in page.get("item_loop") or []:
+        actions = item.get("actions")
+        common = item.get("commonParams")
+        if actions and common and _is_playable(actions):
+            for name, key in PRESET_ACTIONS:
+                actions[name] = {
+                    "player": 0,
+                    "cmd": ["jivefavorites", "set_preset"],
+                    "params": {**common, "key": key},
+                }
+    return page
+
+
+def _is_playable(actions: dict[str, Any]) -> bool:
+    """Return whether the actions of a row play an item (and not, for example, open a menu)."""
+    return (actions.get("play") or {}).get("cmd") == ["playlistcontrol"]
+
+
 def _text_list_menu(item_loop: list[dict[str, Any]]) -> dict[str, Any]:
     """Return a menu page that lists the rows as plain text."""
     return {
@@ -1872,10 +1922,14 @@ class BrowseLibraryHandler:
             # handler, so without this a plain "never mind" tap would surface as an error.
             return None
 
+        if command == "jivefavorites" and list(slim_command.args[:1]) == ["set_preset"]:
+            await self._handle_set_preset(slim_command)
+            return {}
+
         if command != "browselibrary":
             raise NotImplementedError
 
-        return await self._browse_library(slim_command)
+        return with_preset_actions(await self._browse_library(slim_command))
 
     async def _browse_library(self, slim_command: SlimCLICommand) -> dict[str, Any]:
         """Answer a browselibrary request by routing on its mode."""
@@ -2183,6 +2237,61 @@ class BrowseLibraryHandler:
             )
 
         return
+
+    async def _handle_set_preset(self, slim_command: SlimCLICommand) -> None:
+        """
+        Save an item as a preset of the player, which the device asks for when a preset button is held.
+
+        :param slim_command: The command: key (the button) and the item, either as the row of a list
+            names it or as the playlist_index of the queue item (on Now Playing).
+        """
+        player_id = str(slim_command.player_id)
+        kwargs = slim_command.kwargs
+        try:
+            slot = int(kwargs.get("key"))  # type: ignore[arg-type]
+        except TypeError, ValueError:
+            return
+        if slot == 0:
+            slot = 10
+        protocol = self.mass.players.get_protocol(player_id)
+        set_preset = getattr(protocol, "set_preset", None)
+        if set_preset is None or not 1 <= slot <= getattr(protocol, "preset_count", 0):
+            return
+        if (uri := self._preset_uri(player_id, kwargs)) is None:
+            logger.debug("set_preset: no item to save in %s", kwargs)
+            return
+        await set_preset(slot, uri)
+        title, icon_id = await self._popup_details(uri, None)
+        self._slimproto.cli.push_show_briefly(
+            player_id,
+            text=[f"Preset {slot} saved", title],
+            icon_id=icon_id,
+            duration_ms=3000,
+        )
+
+    def _preset_uri(self, player_id: str, kwargs: dict[str, Any]) -> str | None:
+        """
+        Return the uri of the item a held preset button saves, None when there is none.
+
+        :param player_id: The device.
+        :param kwargs: The parameters of the set_preset command.
+        """
+        if (uri := kwargs.get("uri")) is not None:
+            return str(uri)
+        for key, kind in PRESET_ITEM_KEYS:
+            if (item_id := kwargs.get(key)) is not None:
+                return f"library://{kind}/{item_id}"
+        if (index := kwargs.get("playlist_index")) is None:
+            return None
+        if (queue := self.mass.player_queues.get_active_queue(player_id)) is None:
+            return None
+        try:
+            items = self.mass.player_queues.items(queue.queue_id, limit=1, offset=int(index))
+        except TypeError, ValueError:
+            items = []
+        queue_item = items[0] if items else queue.current_item
+        media_item = queue_item.media_item if queue_item is not None else None
+        return media_item.uri if media_item is not None else None
 
     async def _popup_details(self, uri: str | None, track: Any) -> tuple[str, str]:
         """

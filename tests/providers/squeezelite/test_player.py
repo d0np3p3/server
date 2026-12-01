@@ -1494,6 +1494,24 @@ async def test_a_radio_or_boom_gets_six_presets(
     ]
 
 
+async def test_a_preset_saved_on_the_device_is_offered_in_the_settings() -> None:
+    """A track held on a preset button shows in the setting instead of an empty choice."""
+    player, mass = _player_with_mocked_mass()
+    saved = SlimPreset(uri="library://track/9", text="Song", icon="")
+    player.client = SimpleNamespace(presets=[saved], device_type="squeezeplay", _capabilities={})
+
+    async def _no_library_items(*_args: object, **_kwargs: object) -> AsyncIterator[object]:
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    mass.music.playlists.iter_library_items = _no_library_items
+    mass.music.radio.iter_library_items = _no_library_items
+    mass.webserver.auth.list_users = AsyncMock(return_value=[])
+    entries = await player.get_config_entries()
+    preset_1 = next(e for e in entries if e.key == "preset_1")
+    assert [(o.value, o.title) for o in preset_1.options] == [("library://track/9", "Song")]
+
+
 async def test_a_preset_that_is_not_set_keeps_the_place_of_the_next_one() -> None:
     """Preset 3 stays on button 3 when 1 and 2 are empty; empty ones at the end are dropped."""
     player, mass = _player_with_mocked_mass()
@@ -1509,6 +1527,15 @@ async def test_a_preset_that_is_not_set_keeps_the_place_of_the_next_one() -> Non
     await player._set_preset_items()
     assert [preset.uri for preset in player.client.presets] == ["", "", "library://radio/7"]
     assert player.client.presets[2].text == "Station"
+
+
+async def test_set_preset_stores_the_item_and_hands_the_presets_to_the_device() -> None:
+    """A preset saved on the device is the player's setting, as one set in Music Assistant."""
+    player, mass = _player_with_mocked_mass()
+    player._set_preset_items = AsyncMock()  # type: ignore[method-assign]
+    await player.set_preset(2, "library://album/42")
+    mass.config.set_protocol_value.assert_called_once_with("p1", "preset_2", "library://album/42")
+    player._set_preset_items.assert_awaited_once()
 
 
 async def test_the_button_of_a_preset_that_is_not_set_plays_nothing() -> None:

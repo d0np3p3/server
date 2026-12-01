@@ -51,7 +51,7 @@ def test_the_catalogue_has_the_sounds_of_the_lyrion_sounds_server() -> None:
     """Four categories, as in Slim/Plugin/Sounds/Plugin.pm, with the alarm tones under alarm/."""
     # Lyrion has 88; its Alarm Buzzer is a file of the Lyrion server, not of the sounds server
     assert len(sounds.TITLES) == 87
-    assert list(sounds.CATEGORIES) == ["musical", "natural", "effects", "alarms"]
+    assert list(sounds.CATEGORIES) == ["alarms", "musical", "natural", "effects"]
     assert sounds.TITLES["natural/river.mp3"] == "River"
     assert all(path.startswith("alarm/") for path, _ in sounds.CATEGORIES["alarms"][1])
 
@@ -85,12 +85,15 @@ def test_a_device_fetches_a_sound_from_the_server_web_port() -> None:
 def test_the_menus_list_the_categories_and_their_sounds() -> None:
     """A sound plays when it is chosen, and the device goes to Now Playing."""
     categories = sounds.categories_menu()["item_loop"]
+    # sorted by title, as on Lyrion, so the alarm tones come first
     assert [row["text"] for row in categories] == [
+        "Alarm Sounds",
         "Musical Sounds",
         "Natural Sounds",
         "Sound Effects",
-        "Alarm Sounds",
     ]
+    alarm_titles = [row["text"] for row in sounds.sounds_menu("alarms")["item_loop"]]
+    assert alarm_titles == sorted(alarm_titles, key=str.casefold)
     rows = sounds.sounds_menu("natural")["item_loop"]
     river = next(row for row in rows if row["text"] == "River")
     assert river["actions"]["go"]["cmd"] == ["masounds", "play"]

@@ -587,15 +587,15 @@ def test_the_sound_screen_offers_the_preset_the_device_tone_and_the_categories()
     assert [row["text"] for row in rows] == [
         "First Preset",
         "Built-in Alarm Tone",
+        "Alarm Sounds",
         "Musical Sounds",
         "Natural Sounds",
         "Sound Effects",
-        "Alarm Sounds",
     ]
     assert (rows[0]["radio"], rows[1]["radio"]) == (0, 1)
     # "0" is the first preset, as on Lyrion: an empty tagged value would not reach the server
     assert rows[0]["actions"]["do"]["params"] == {"id": "a1", "url": "0"}
-    assert rows[5]["actions"]["go"]["params"] == {"id": "a1", "category": "alarms"}
+    assert rows[2]["actions"]["go"]["params"] == {"id": "a1", "category": "alarms"}
 
 
 def test_a_category_lists_its_sounds_with_the_chosen_one_ticked() -> None:

@@ -152,6 +152,14 @@ CATEGORIES: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     ),
 }
 
+# As on Lyrion, the categories and the sounds of each are listed by their titles, so the alarm tones come first
+CATEGORIES = {
+    key: (title, tuple(sorted(category_sounds, key=lambda sound: sound[1].casefold())))
+    for key, (title, category_sounds) in sorted(
+        CATEGORIES.items(), key=lambda category: category[1][0].casefold()
+    )
+}
+
 TITLES: dict[str, str] = {
     path: title for _title, sounds in CATEGORIES.values() for path, title in sounds
 }

@@ -20,6 +20,9 @@ CONF_STORED_POWER = "stored_power"
 # category for caching previous player state (bumped to invalidate old format)
 CACHE_CATEGORY_PREV_STATE = 1
 
+# a Squeezebox Radio and a Boom have six preset buttons; every other player gets ten presets
+SIX_PRESET_MODELS = frozenset({"baby", "boom"})
+
 DEFAULT_PLAYER_VOLUME = 20
 DEFAULT_VISUALIZATION = SlimVisualisationType.NONE
 

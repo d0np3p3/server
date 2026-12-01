@@ -604,7 +604,13 @@ async def test_the_menu_command_adds_the_presets_and_the_ha_extras_entry(
     menu = await handler(_command("menu", 0, 100))
     ids = [item["id"] for item in menu["item_loop"]]
     assert ids[0] == "appletNowPlaying"
-    assert ids[-4:] == ["preset1", "haextras", "settingsBrowseUser", "settingsBrowseUserHelp"]
+    assert ids[-5:] == [
+        "myMusicPresets",
+        "preset1",
+        "haextras",
+        "settingsBrowseUser",
+        "settingsBrowseUserHelp",
+    ]
     assert menu["count"] == len(ids)
     handler.provider.slimproto.cli._handle_menu.assert_awaited_once_with("p1")
 
@@ -770,3 +776,40 @@ def test_the_play_button_on_a_track_outside_an_album_plays_it_now() -> None:
     assert play["nextWindow"] == "nowPlaying"
     # inside an album Play already loads the album from that song
     assert bl.tracks_base_actions({"album_id": "4"})["play"]["itemsParams"] == "playallParams"
+
+
+async def test_a_preset_that_is_not_set_has_no_menu_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty preset only keeps the place of the ones after it."""
+    monkeypatch.setattr(haextras, "menu_items", AsyncMock(return_value=[]))
+    handler = _dispatch_handler()
+    handler.provider.slimproto.cli._handle_menu = AsyncMock(
+        return_value={
+            "item_loop": [{"id": "preset_1", "text": ""}, {"id": "preset_2", "text": "Radio"}]
+        }
+    )
+    menu = await handler(_command("menu", 0, 100))
+    ids = [item["id"] for item in menu["item_loop"]]
+    assert "preset_1" not in ids
+    assert "preset_2" in ids
+    assert menu["count"] == len(ids)
+
+
+def test_the_presets_are_a_node_at_the_end_of_my_music() -> None:
+    """Not the first entries of My Music, as aioslimproto's weight 35 would put them."""
+    rows = bl.presets_node([{"id": "preset_1", "text": "Radio", "node": "myMusic", "weight": 35}])
+    node, preset = rows
+    assert node["id"] == "myMusicPresets"
+    assert node["node"] == "myMusic"
+    assert node["isANode"] == 1
+    weights = [i["weight"] for i in bl.get_menu()["item_loop"] if i.get("node") == "myMusic"]
+    assert node["weight"] > max(weights)
+    assert preset["node"] == "myMusicPresets"
+    assert preset["text"] == "Radio"
+
+
+def test_without_presets_there_is_no_presets_node() -> None:
+    """An empty node is not shown."""
+    assert bl.presets_node([]) == []
+    assert bl.presets_node([{"id": "preset_1", "text": ""}]) == []

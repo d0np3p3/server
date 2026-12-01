@@ -1056,3 +1056,18 @@ async def test_a_button_the_built_in_handles_is_not_published_again() -> None:
     assert await handler._dispatch(command) == {}
     handler.cli._handle_button.assert_awaited_once_with(PLAYER, "volup")
     handler.cli._publish_unhandled_command.assert_not_called()
+
+
+async def test_a_preset_that_is_not_set_is_reported_as_undefined() -> None:
+    """The device then bumps on its button, as with LMS, instead of sending a press."""
+    built_in = {
+        "player_name": "Kitchen",
+        "preset_loop": [1, 1, 0],
+        "preset_data": [{"URL": "0"}, {"URL": "1"}, {}],
+    }
+    handler = _status_handler(_queue(items=3, current_index=0), built_in)
+    presets = [SimpleNamespace(uri=""), SimpleNamespace(uri="library://radio/7")]
+    handler.provider.slimproto.get_player = lambda _id: SimpleNamespace(presets=presets)
+    result = await handler._handle_queue_status(_status_cmd("-", 1, menu="menu"))
+    assert result["preset_loop"] == [0, 1, 0]
+    assert result["preset_data"] == [{}, {"URL": "1"}, {}]

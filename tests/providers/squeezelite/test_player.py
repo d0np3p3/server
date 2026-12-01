@@ -13,6 +13,7 @@ import pytest
 from aioslimproto.models import ButtonCode, RemoteCode, SlimEvent
 from aioslimproto.models import EventType as SlimEventType
 from aioslimproto.models import PlayerState as SlimPlayerState
+from aioslimproto.models import Preset as SlimPreset
 from music_assistant_models.audio_processing import AudioOutputDetails, AudioProcessingChain
 from music_assistant_models.enums import (
     ContentType,
@@ -59,6 +60,7 @@ async def test_squeezelite_prefers_wav_for_live_sources_by_default() -> None:
 
     player = SqueezelitePlayer.__new__(SqueezelitePlayer)
     player._protocol_id = "p1"
+    player.client = SimpleNamespace(presets=[], device_type="squeezeplay", _capabilities={})
     player.mass = mass = MagicMock()
     mass.music.playlists.iter_library_items = _no_library_items
     mass.music.radio.iter_library_items = _no_library_items
@@ -1460,3 +1462,65 @@ async def test_the_stream_of_the_bridge_reports_its_own_format() -> None:
     await _report_update(player)
 
     cast("AsyncMock", player.client.update_metadata).assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model", "device_type", "count"),
+    [
+        ("baby", "squeezeplay", 6),
+        (None, "boom", 6),
+        ("fab4", "squeezeplay", 10),
+        (None, "squeezelite", 10),
+    ],
+)
+async def test_a_radio_or_boom_gets_six_presets(
+    model: str | None, device_type: str, count: int
+) -> None:
+    """The settings offer as many presets as the device has buttons for."""
+    player, mass = _player_with_mocked_mass()
+    capabilities = {"Model": model} if model else {}
+    player.client = SimpleNamespace(presets=[], device_type=device_type, _capabilities=capabilities)
+
+    async def _no_library_items(*_args: object, **_kwargs: object) -> AsyncIterator[object]:
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    mass.music.playlists.iter_library_items = _no_library_items
+    mass.music.radio.iter_library_items = _no_library_items
+    mass.webserver.auth.list_users = AsyncMock(return_value=[])
+    entries = await player.get_config_entries()
+    assert [e.key for e in entries if e.key.startswith("preset_")] == [
+        f"preset_{index}" for index in range(1, count + 1)
+    ]
+
+
+async def test_a_preset_that_is_not_set_keeps_the_place_of_the_next_one() -> None:
+    """Preset 3 stays on button 3 when 1 and 2 are empty; empty ones at the end are dropped."""
+    player, mass = _player_with_mocked_mass()
+    player.client = SimpleNamespace(
+        presets=[], device_type="squeezeplay", _capabilities={"Model": "baby"}
+    )
+    item = MagicMock(media_type=MediaType.RADIO, item_id="7", uri="library://radio/7")
+    item.name = "Station"
+    mass.config.get_protocol_value.side_effect = lambda _pid, key, *_a: (
+        item.uri if key == "preset_3" else None
+    )
+    mass.music.get_item_by_uri = AsyncMock(return_value=item)
+    await player._set_preset_items()
+    assert [preset.uri for preset in player.client.presets] == ["", "", "library://radio/7"]
+    assert player.client.presets[2].text == "Station"
+
+
+async def test_the_button_of_a_preset_that_is_not_set_plays_nothing() -> None:
+    """Its stand-in has no uri: there is nothing to play."""
+    player, mass = _player_with_mocked_mass()
+    _queue_of_a_player_alone(player)
+    player.client.presets = [
+        SlimPreset(uri="", text="", icon=""),
+        SlimPreset(uri="library://radio/7", text="Station", icon=""),
+    ]
+    mass.player_queues.play_media = AsyncMock()
+    await player._handle_player_cli_event(_cli_event("button preset_1.single"))
+    mass.player_queues.play_media.assert_not_awaited()
+    await player._handle_player_cli_event(_cli_event("button preset_2.single"))
+    mass.player_queues.play_media.assert_awaited_once()

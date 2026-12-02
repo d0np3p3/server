@@ -22,6 +22,18 @@ CACHE_CATEGORY_PREV_STATE = 1
 
 # a Squeezebox Radio and a Boom have six preset buttons; every other player gets ten presets
 SIX_PRESET_MODELS = frozenset({"baby", "boom"})
+# the players whose display the server draws (a Boom, Squeezebox 2/3, Transporter); it is on by default for them
+SERVER_DISPLAY_MODELS = frozenset(
+    {"squeezebox2", "transporter", "boom", "softsqueeze", "softsqueeze3", "softboom"}
+)
+# A button of a Boom's front panel (Lyrion's IR/Front_Panel.ir) sends 0x0001<key> when pressed, again every 125 ms while
+# it is held, and 0x0002<key> when it is let go; a press this long (ms) is held, as Lyrion's $IRHOLDTIME
+BUTTON_PRESSED = 0x1
+BUTTON_RELEASED = 0x2
+FRONT_PANEL_REW = 0x10
+FRONT_PANEL_FWD = 0x11
+FRONT_PANEL_PRESETS = {0x23 + index: index + 1 for index in range(6)}
+HOLD_MS = 900
 
 DEFAULT_PLAYER_VOLUME = 20
 DEFAULT_VISUALIZATION = SlimVisualisationType.NONE

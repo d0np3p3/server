@@ -1551,3 +1551,85 @@ async def test_the_button_of_a_preset_that_is_not_set_plays_nothing() -> None:
     mass.player_queues.play_media.assert_not_awaited()
     await player._handle_player_cli_event(_cli_event("button preset_2.single"))
     mass.player_queues.play_media.assert_awaited_once()
+
+
+def _boom(presets: list[SlimPreset] | None = None) -> tuple[SqueezelitePlayer, MagicMock]:
+    """Return a Boom with its queue, as its front panel buttons drive it."""
+    player, mass = _player_with_mocked_mass()
+    queue = _queue_of_a_player_alone(player)
+    player.client = MagicMock(device_type="boom", presets=presets or [], _capabilities={})
+    player._front_panel_pressed = {}
+    for name in ("play_media", "next", "previous", "skip"):
+        setattr(mass.player_queues, name, AsyncMock())
+    return player, queue
+
+
+async def _press(player: SqueezelitePlayer, key: int, held_ms: int = 200) -> None:
+    """Press a front panel button as a Boom sends it: pressed, repeated while held, let go."""
+    start = 1_000_000
+    codes = [(0x10000 | key, start)]
+    codes += [(0x10000 | key, start + t) for t in range(500, held_ms, 125)]
+    codes.append((0x20000 | key, start + held_ms))
+    for code, timestamp in codes:
+        data = {"type": "butn", "button": code, "timestamp": timestamp}
+        await player._handle_player_button_event(
+            SlimEvent(type=SlimEventType.PLAYER_BTN_EVENT, player_id="p1", data=data)
+        )
+
+
+async def test_a_preset_button_of_a_boom_plays_the_preset() -> None:
+    """Preset 2 (0x10024 / 0x20024, as a Boom sends it) plays the second preset."""
+    presets = [
+        SlimPreset(uri="library://radio/1", text="A", icon=""),
+        SlimPreset(uri="library://radio/2", text="B", icon=""),
+    ]
+    player, queue = _boom(presets)
+    await _press(player, 0x24)
+    player.mass.player_queues.play_media.assert_awaited_once_with(
+        queue.queue_id, "library://radio/2"
+    )
+
+
+async def test_a_held_preset_button_of_a_boom_saves_what_plays() -> None:
+    """Held past Lyrion's hold time, preset 1 stores the current item, as LMS does."""
+    player, queue = _boom()
+    queue.current_item = MagicMock(media_item=MagicMock(uri="library://album/42"))
+    player.set_preset = AsyncMock()  # type: ignore[method-assign]
+    await _press(player, 0x23, held_ms=2600)
+    player.set_preset.assert_awaited_once_with(1, "library://album/42")
+    player.mass.player_queues.play_media.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("key", "held_ms", "command", "args"),
+    [
+        (0x11, 200, "next", ()),
+        (0x10, 200, "previous", ()),
+        (0x11, 1500, "skip", (10,)),
+        (0x10, 1500, "skip", (-10,)),
+    ],
+)
+async def test_rew_and_fwd_of_a_boom_skip_tracks_or_seek(
+    key: int, held_ms: int, command: str, args: tuple[int, ...]
+) -> None:
+    """Pressed they go to the previous or next track; held they skip 10 seconds."""
+    player, queue = _boom()
+    await _press(player, key, held_ms)
+    getattr(player.mass.player_queues, command).assert_awaited_once_with(queue.queue_id, *args)
+
+
+async def test_other_buttons_of_a_boom_are_left_alone() -> None:
+    """The knob (0x1005b) is not one of these buttons: nothing is played or skipped."""
+    player, _queue = _boom()
+    data = {"type": "butn", "button": 0x1005B, "timestamp": 1}
+    assert await player._handle_front_panel(data) is False
+
+
+@pytest.mark.parametrize(("device_type", "default"), [("boom", True), ("squeezelite", False)])
+def test_the_display_is_on_by_default_where_the_server_draws_it(
+    device_type: str, default: bool
+) -> None:
+    """A Boom shows nothing but "Connecting" until the server draws its display."""
+    player, _mass = _player_with_mocked_mass()
+    player.client = MagicMock(device_type=device_type)
+    assert player._display_entry.default_value is default

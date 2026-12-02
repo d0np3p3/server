@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from aioslimproto.models import ButtonCode, RemoteCode, SlimEvent
 from aioslimproto.models import EventType as SlimEventType
@@ -35,13 +35,20 @@ from music_assistant.providers.sendspin.bridge_manager import evaluate_bridge_of
 from . import browseuser, haextras  # HA-EXTRAS
 from .browselibrary import art_ref_for_item, cover_icon
 from .constants import (
+    BUTTON_PRESSED,
+    BUTTON_RELEASED,
     CONF_ENTRY_DISPLAY,
     CONF_ENTRY_VISUALIZATION,
     CONF_STORED_MUTED,
     CONF_STORED_POWER,
     CONF_STORED_VOLUME,
+    FRONT_PANEL_FWD,
+    FRONT_PANEL_PRESETS,
+    FRONT_PANEL_REW,
+    HOLD_MS,
     REPEATMODE_BY_LMS_VALUE,
     REPEATMODE_MAP,
+    SERVER_DISPLAY_MODELS,
     SIX_PRESET_MODELS,
     STATE_MAP,
 )
@@ -120,6 +127,8 @@ class SqueezelitePlayer(PlayerProtocol):
         super().__init__(provider, protocol_id)
         self.client = client
         self._provider: SqueezelitePlayerProvider = provider
+        # the front panel buttons that are pressed now, with the time (ms) they were pressed
+        self._front_panel_pressed: dict[int, int] = {}
         # Set static player attributes
         self._attr_supported_features = {
             PlayerFeature.PLAY_MEDIA,
@@ -254,7 +263,7 @@ class SqueezelitePlayer(PlayerProtocol):
             *base_entries,
             *preset_entries,
             CONF_ENTRY_SYNC_ADJUST,
-            CONF_ENTRY_DISPLAY,
+            self._display_entry,
             CONF_ENTRY_VISUALIZATION,
             CONF_ENTRY_PREFER_WAV_FOR_LIVE_SOURCES_DEFAULT_ENABLED,
             haextras.CONFIG_ENTRY,  # HA-EXTRAS
@@ -591,11 +600,7 @@ class SqueezelitePlayer(PlayerProtocol):
             return
         if event_data.startswith("button preset_") and event_data.endswith(".single"):
             preset_id = event_data.split("preset_")[1].split(".")[0]
-            preset_index = int(preset_id) - 1
-            if len(self.client.presets) >= preset_index + 1:
-                preset = self.client.presets[preset_index]
-                if preset.uri:  # not a preset that is not set
-                    await self.mass.player_queues.play_media(queue.queue_id, preset.uri)
+            await self._play_preset(int(preset_id), queue)
         elif event_data == "button repeat" or event_data.startswith("playlist repeat"):
             # a client such as a WiiM sends the mode it wants as its LMS number; a button,
             # or a request without a number, cycles through the modes
@@ -644,6 +649,8 @@ class SqueezelitePlayer(PlayerProtocol):
 
         :param event: The button event of the device.
         """
+        if event.data.get("type") == "butn" and await self._handle_front_panel(event.data):
+            return
         match event.data:
             case {"type": "butn", "button": ButtonCode.PLAY} | {
                 "type": "ir",
@@ -667,6 +674,67 @@ class SqueezelitePlayer(PlayerProtocol):
             self.logger.warning(
                 "Failed to handle the play or pause button of %s: %s", self.display_name, err
             )
+
+    async def _handle_front_panel(self, data: dict[str, Any]) -> bool:
+        """
+        Handle a preset, rew or fwd button of a Boom's front panel as Lyrion does (IR/Default.map).
+
+        A preset plays when pressed and is saved when held; rew and fwd go to the previous or next
+        track when pressed and skip back or on 10 seconds when held.
+
+        :param data: The button event: the button's code and the time (ms) of the press.
+        :return: Whether it was one of these buttons.
+        """
+        button, timestamp = int(data["button"]), int(data["timestamp"])
+        key, kind = button & 0xFFFF, button >> 16
+        if key not in FRONT_PANEL_PRESETS and key not in (FRONT_PANEL_REW, FRONT_PANEL_FWD):
+            return False
+        if kind == BUTTON_PRESSED:
+            # held, the button sends its code again: the time of the first press counts
+            self._front_panel_pressed.setdefault(key, timestamp)
+            return True
+        pressed = self._front_panel_pressed.pop(key, None)
+        if kind != BUTTON_RELEASED or pressed is None:
+            return True
+        held = timestamp - pressed >= HOLD_MS
+        if (queue := self._active_queue()) is None:
+            return True
+        if key in FRONT_PANEL_PRESETS and held:
+            current = queue.current_item.media_item if queue.current_item else None
+            if (
+                current is not None
+                and current.uri
+                and FRONT_PANEL_PRESETS[key] <= self.preset_count
+            ):
+                await self.set_preset(FRONT_PANEL_PRESETS[key], current.uri)
+        elif key in FRONT_PANEL_PRESETS:
+            await self._play_preset(FRONT_PANEL_PRESETS[key], queue)
+        elif held:
+            await self.mass.player_queues.skip(
+                queue.queue_id, 10 if key == FRONT_PANEL_FWD else -10
+            )
+        elif key == FRONT_PANEL_FWD:
+            await self.mass.player_queues.next(queue.queue_id)
+        else:
+            await self.mass.player_queues.previous(queue.queue_id)
+        return True
+
+    async def _play_preset(self, number: int, queue: PlayerQueue) -> None:
+        """
+        Play one of the player's presets, unless it is not set.
+
+        :param number: The number of the preset, from 1.
+        :param queue: The queue to play it on.
+        """
+        if 1 <= number <= len(self.client.presets) and (uri := self.client.presets[number - 1].uri):
+            await self.mass.player_queues.play_media(queue.queue_id, uri)
+
+    @property
+    def _display_entry(self) -> ConfigEntry:
+        """Return the Display setting: on by default for a player whose display the server draws."""
+        if self.client.device_type not in SERVER_DISPLAY_MODELS:
+            return CONF_ENTRY_DISPLAY
+        return ConfigEntry.from_dict({**CONF_ENTRY_DISPLAY.to_dict(), "default_value": True})
 
     def _active_queue(self) -> PlayerQueue | None:
         """Return the queue the player plays and its buttons act on."""
@@ -746,7 +814,7 @@ class SqueezelitePlayer(PlayerProtocol):
         display_enabled = self.mass.config.get_protocol_value(
             self.protocol_id,
             CONF_ENTRY_DISPLAY.key,
-            CONF_ENTRY_DISPLAY.default_value,
+            self._display_entry.default_value,
         )
         visualization = self.mass.config.get_protocol_value(
             self.protocol_id,

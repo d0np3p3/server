@@ -604,12 +604,10 @@ async def test_the_playing_row_cannot_be_played_again_but_a_paused_one_can() -> 
     assert "Play Now" in _texts(await _context(paused, index=2))
 
 
-async def test_rows_the_player_already_owns_cannot_be_moved_or_deleted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_rows_the_player_already_owns_cannot_be_moved_or_deleted() -> None:
     """Up to the buffered boundary Music Assistant ignores edits, so they are not offered."""
-    monkeypatch.setattr(bl, "committed_index", lambda _queue: 3)
     handler = _context_handler(_queue(items=8, current_index=1, index_in_buffer=3))
+    handler.mass.player_queues.committed_index.return_value = 3
     owned = _texts(await _context(handler, index=3))
     assert "Move to End" not in owned
     assert "Delete item" not in owned
@@ -619,12 +617,10 @@ async def test_rows_the_player_already_owns_cannot_be_moved_or_deleted(
     assert "Move to End" in _texts(editable)
 
 
-async def test_a_one_track_queue_can_be_emptied_from_its_menu(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_one_track_queue_can_be_emptied_from_its_menu() -> None:
     """There is no queue list for one track, so Delete item clears the queue."""
-    monkeypatch.setattr(bl, "committed_index", lambda _queue: 0)
     handler = _context_handler(_queue(items=1, current_index=0, index_in_buffer=0))
+    handler.mass.player_queues.committed_index.return_value = 0
     menu = await _context(handler, index=0)
     assert _texts(menu) == ["Delete item"]
     row = menu["item_loop"][0]
@@ -632,12 +628,10 @@ async def test_a_one_track_queue_can_be_emptied_from_its_menu(
     assert row["actions"]["go"]["nextWindow"] == "home"
 
 
-async def test_a_playing_row_with_nothing_to_do_shows_the_track_details(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_playing_row_with_nothing_to_do_shows_the_track_details() -> None:
     """When no action applies, the menu shows title, artist and album instead of nothing."""
-    monkeypatch.setattr(bl, "committed_index", lambda _queue: 2)
     handler = _context_handler(_queue(items=4, current_index=1, index_in_buffer=2))
+    handler.mass.player_queues.committed_index.return_value = 2
     media = SimpleNamespace(artist_str="Band", album=SimpleNamespace(name="Record"))
     handler.mass.player_queues.items.return_value = [SimpleNamespace(name="Song", media_item=media)]
     menu = await _context(handler, index=1)

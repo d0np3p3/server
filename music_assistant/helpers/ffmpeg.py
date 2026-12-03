@@ -137,9 +137,11 @@ class FFMpeg(AsyncProcess):
         # values; output_stream_info is informational (useful for logging / future UI use).
         self.input_stream_info: FFMpegStreamInfo | None = None
         self.output_stream_info: FFMpegStreamInfo | None = None
-        # Source duration in (whole) seconds as detected from the ffmpeg input log line,
+        # Source duration in seconds as detected from the ffmpeg input log line,
         # or None if not yet parsed / not reported (e.g. live radio streams).
-        self.parsed_duration: int | None = None
+        self.parsed_duration: float | None = None
+        # ffmpeg only guessed the duration from the bitrate, as it does without a header
+        self.duration_estimated = False
         self._stdin_feeder_task: asyncio.Task[None] | None = None
         self._stdin_feeder_exception: Exception | None = None
         self._stderr_reader_task: asyncio.Task[None] | None = None
@@ -263,6 +265,8 @@ class FFMpeg(AsyncProcess):
 
             # Source duration is reported separately from the stream info. Useful when
             # the provider didn't supply one (some podcast feeds report total_time=0).
+            if "Estimating duration from bitrate" in line:
+                self.duration_estimated = True
             if self.parsed_duration is None:
                 duration = parse_ffmpeg_duration(line)
                 if duration is not None:
@@ -479,19 +483,19 @@ async def probe_audio_stream(
     return _parse_ffprobe_stream_info(stdout)
 
 
-def parse_ffmpeg_duration(line: str) -> int | None:
+def parse_ffmpeg_duration(line: str) -> float | None:
     """
     Extract the source duration in seconds from an ffmpeg 'Duration: ...' log line.
 
     :param line: A single ffmpeg stderr log line.
-    :returns: Duration in whole seconds, or None if the line does not contain
+    :returns: Duration in seconds, or None if the line does not contain
         a parseable duration (e.g. 'Duration: N/A' on live streams).
     """
     match = _FFMPEG_DURATION_RE.search(line)
     if not match:
         return None
     hours, minutes, seconds = match.groups()
-    return int(hours) * 3600 + int(minutes) * 60 + int(float(seconds))
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
 async def get_ffmpeg_stream(
@@ -613,24 +617,18 @@ async def get_ffmpeg_overlay_stream(
 def get_ffmpeg_resample_filter(
     input_format: AudioFormat,
     output_format: AudioFormat,
-    filter_params: Sequence[str | ComplexFilter],
 ) -> str | None:
     """
     Return the resampling and dithering filter required for a format conversion.
 
     :param input_format: Format entering FFmpeg.
     :param output_format: Requested FFmpeg output format.
-    :param filter_params: Filters that run before resampling.
     """
     if input_format.sample_rate == output_format.sample_rate and not (
         input_format.bit_depth > 16 and output_format.bit_depth == 16
     ):
         return None
-    libsoxr_support = get_global_cache_value(CACHE_ATTR_LIBSOXR_PRESENT)
-    # loudnorm and libsoxr cannot be combined due to https://trac.ffmpeg.org/ticket/11323
-    if libsoxr_support and not any(
-        "loudnorm" in value for value in filter_params if isinstance(value, str)
-    ):
+    if get_global_cache_value(CACHE_ATTR_LIBSOXR_PRESENT):
         resample_filter = "aresample=resampler=soxr:precision=30"
     else:
         resample_filter = "aresample=resampler=swr"
@@ -641,7 +639,7 @@ def get_ffmpeg_resample_filter(
     return resample_filter
 
 
-def get_ffmpeg_args(
+def get_ffmpeg_args(  # noqa: PLR0915
     input_format: AudioFormat,
     output_format: AudioFormat,
     filter_params: Sequence[str | ComplexFilter],
@@ -701,10 +699,7 @@ def get_ffmpeg_args(
                 # that would trigger Range-less restarts from byte 0. MA-initiated seeks
                 # still work via -ss decode-and-discard.
                 input_args += ["-seekable", "0"]
-            if "-ss" in input_args and {
-                input_format.content_type,
-                input_format.codec_type,
-            } & {ContentType.MP3, ContentType.MPEG}:
+            if seeks_by_byte_offset(input_path, input_format, extra_input_args):
                 # without a Xing TOC ffmpeg parses every frame up to the target; fastseek
                 # jumps there by byte offset via a Range request instead
                 add_input_fflag(input_args, "+fastseek")
@@ -727,7 +722,6 @@ def get_ffmpeg_args(
         input_args += ["-i", input_path]
 
     # collect output args
-    # anything below that moves the encoded size needs OUTPUT_ENCODING_REVISION bumped too
     output_args = get_ffmpeg_channel_args(output_format)
     if output_path.upper() == "NULL":
         # devnull stream: nothing is encoded here, so there is no channel count to declare
@@ -786,6 +780,26 @@ def get_ffmpeg_args(
             "-frame_size",
             "4096",
         ]
+    elif (
+        output_format.content_type == ContentType.MP4
+        and output_format.codec_type == ContentType.FLAC
+    ):
+        # FLAC in fragmented MP4, which the segments of an HLS stream are cut from. The caller
+        # gives the frame size and the length of a fragment
+        output_args += [
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32" if output_format.bit_depth > 16 else "s16",
+            "-ar",
+            str(output_format.sample_rate),
+            "-compression_level",
+            "0",
+            "-f",
+            "mp4",
+            "-movflags",
+            "+frag_keyframe+empty_moov+default_base_moof",
+        ]
     else:
         raise RuntimeError("Invalid/unsupported output format specified")
 
@@ -798,11 +812,7 @@ def get_ffmpeg_args(
     if channel_filter := _get_channel_conform_filter(input_format.channels, output_format.channels):
         filter_params = [channel_filter, *filter_params]
 
-    if resample_filter := get_ffmpeg_resample_filter(
-        input_format,
-        output_format,
-        filter_params,
-    ):
+    if resample_filter := get_ffmpeg_resample_filter(input_format, output_format):
         filter_params.append(resample_filter)
 
     # a complex fragment brings its own inputs, which must follow the main input
@@ -825,6 +835,30 @@ def get_ffmpeg_channel_args(audio_format: AudioFormat) -> list[str]:
     if layout := _get_channel_layout_name(audio_format.channels):
         args += ["-channel_layout", layout]
     return args
+
+
+def seeks_by_byte_offset(
+    input_path: str, input_format: AudioFormat, extra_input_args: Sequence[str]
+) -> bool:
+    """
+    Return whether ffmpeg jumps to a seek position by byte offset.
+
+    :param input_path: The path ffmpeg reads from, or "-" for stdin.
+    :param input_format: The format of the input.
+    :param extra_input_args: The input args of the launch, including the seek.
+    """
+    if "-ss" not in extra_input_args:
+        return False
+    if any("+fastseek" in arg for arg in extra_input_args):
+        return True
+    return (
+        "-f" not in extra_input_args
+        and input_path.startswith("http")
+        and bool(
+            {input_format.content_type, input_format.codec_type}
+            & {ContentType.MP3, ContentType.MPEG}
+        )
+    )
 
 
 def add_input_fflag(input_args: list[str], flag: str) -> None:

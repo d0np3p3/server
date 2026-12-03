@@ -53,7 +53,6 @@ from aioslimproto.models import EventType, MediaDetails, PlayerState, SlimEvent
 from music_assistant_models.enums import ImageType, MediaType, PlaybackState, QueueOption
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 
-from music_assistant.controllers.player_queues.helpers import committed_index
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 from music_assistant.helpers import datetime as mass_datetime
 
@@ -2637,7 +2636,11 @@ class BrowseLibraryHandler:
         # (the player already owns it, playing or buffered for the gapless handover), and
         # the MA app greys those rows out too. So Move to End and Delete item are only
         # offered after that boundary.
-        boundary_index = committed_index(queue) if queue.index_in_buffer is not None else None
+        boundary_index = (
+            self.mass.player_queues.committed_index(queue.queue_id)
+            if queue.index_in_buffer is not None
+            else None
+        )
         can_edit = boundary_index is None or playlist_index > boundary_index
         if can_edit and playlist_index < int(queue.items) - 1:
             item_loop.append(_row("Move to End", ["playlist", "moveend", str(playlist_index)]))

@@ -76,3 +76,8 @@ CONF_ENTRY_TRACK_SELECT = ConfigEntry(
     ],
     required=False,
 )
+
+# the devices whose firmware Ralph Irving's community firmware replaces (Squeezebox Radio and Touch; the Controller is not
+# a player): their player settings recommend it while they run Logitech's last firmware (7.x)
+COMMUNITY_FIRMWARE_MODELS = frozenset({"baby", "fab4"})
+COMMUNITY_FIRMWARE_FIRST_MAJOR = 8

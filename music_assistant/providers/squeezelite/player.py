@@ -35,6 +35,8 @@ from music_assistant.providers.sendspin.bridge_manager import evaluate_bridge_of
 from . import browseuser, haextras  # HA-EXTRAS
 from .browselibrary import art_ref_for_item, cover_icon
 from .constants import (
+    COMMUNITY_FIRMWARE_FIRST_MAJOR,
+    COMMUNITY_FIRMWARE_MODELS,
     CONF_ENTRY_DISPLAY,
     CONF_ENTRY_TRACK_SELECT,
     CONF_ENTRY_VISUALIZATION,
@@ -253,6 +255,7 @@ class SqueezelitePlayer(PlayerProtocol):
         ]
         return [
             *base_entries,
+            *self._firmware_hint(),
             *preset_entries,
             CONF_ENTRY_SYNC_ADJUST,
             CONF_ENTRY_TRACK_SELECT,
@@ -669,6 +672,24 @@ class SqueezelitePlayer(PlayerProtocol):
             self.logger.warning(
                 "Failed to handle the play or pause button of %s: %s", self.display_name, err
             )
+
+    def _firmware_hint(self) -> list[ConfigEntry]:
+        """Return the note on the device's firmware: a Radio or Touch is pointed to the community firmware."""
+        capabilities = getattr(self.client, "_capabilities", None) or {}
+        if capabilities.get("Model") not in COMMUNITY_FIRMWARE_MODELS:
+            return []
+        version = str(capabilities.get("Firmware") or "")
+        major = version.split(".", 1)[0]
+        community = major.isdigit() and int(major) >= COMMUNITY_FIRMWARE_FIRST_MAJOR
+        key = "community_firmware_installed" if community else "community_firmware_recommended"
+        return [
+            ConfigEntry(
+                key=key,
+                type=ConfigEntryType.LABEL,
+                translation_params=[version or "?"],
+                required=False,
+            )
+        ]
 
     def _active_queue(self) -> PlayerQueue | None:
         """Return the queue the player plays and its buttons act on."""

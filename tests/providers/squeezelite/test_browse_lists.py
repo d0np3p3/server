@@ -10,6 +10,7 @@ import pytest
 
 from music_assistant.providers.squeezelite import browselibrary as bl
 from music_assistant.providers.squeezelite import browseuser, haextras
+from music_assistant.providers.squeezelite.constants import TRACK_SELECT_KWARG
 
 
 def _item(name: str, item_id: int = 1, **extra: Any) -> SimpleNamespace:
@@ -737,7 +738,8 @@ def test_the_tracks_template_loads_the_album_only_with_an_album_context() -> Non
     assert in_album["itemsParams"] == "playallParams"
     assert in_album["params"]["cmd"] == "load"
     assert in_album["nextWindow"] == "nowPlaying"
-    elsewhere = bl.tracks_base_actions({})["go"]
+    # with the player set to add (the behaviour before the setting), a tap elsewhere adds the song
+    elsewhere = bl.tracks_base_actions({TRACK_SELECT_KWARG: "add"})["go"]
     assert elsewhere["itemsParams"] == "commonParams"
     assert elsewhere["params"]["cmd"] == "add"
     assert elsewhere["nextWindow"] == "refresh"
@@ -769,8 +771,8 @@ async def test_an_anonymous_player_with_no_favorites_of_any_type_gets_only_the_h
 
 
 def test_the_play_button_on_a_track_outside_an_album_plays_it_now() -> None:
-    """As on LMS, Play starts the track, while a tap keeps adding it to the queue."""
-    play = bl.tracks_base_actions({})["play"]
+    """As on LMS, Play starts the track, also where a tap adds it to the queue."""
+    play = bl.tracks_base_actions({TRACK_SELECT_KWARG: "add"})["play"]
     assert play["cmd"] == ["playlistcontrol"]
     assert play["itemsParams"] == "commonParams"
     assert play["params"]["cmd"] == "load"
@@ -889,4 +891,49 @@ async def test_the_presets_aioslimproto_pushes_are_in_the_presets_node() -> None
     assert [row["id"] for row in bl.presets_node(menu["item_loop"])] == [
         "myMusicPresets",
         "preset_1",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("select", "kwargs", "cmd", "items_params"),
+    [
+        # as Lyrion: the track and the ones after it in its album, playlist or podcast
+        ("play_all", {"album_id": "4"}, "load", "playallParams"),
+        ("play_all", {"playlist_id": "7"}, "load", "playallParams"),
+        ("play_all", {"podcast_id": "3"}, "load", "playallParams"),
+        # search results and all tracks: there is no list after the track, so only it plays
+        ("play_all", {"search": "x"}, "load", "commonParams"),
+        ("play_all", {}, "load", "commonParams"),
+        # only the track, also in an album
+        ("play", {"album_id": "4"}, "load", "commonParams"),
+        ("play", {"playlist_id": "7"}, "load", "commonParams"),
+        # added to the queue, except in an album, as before the setting
+        ("add", {"playlist_id": "7"}, "add", "commonParams"),
+        ("add", {"album_id": "4"}, "load", "playallParams"),
+    ],
+)
+def test_a_tap_on_a_track_follows_the_player_setting(
+    select: str, kwargs: dict[str, Any], cmd: str, items_params: str
+) -> None:
+    """The player setting When selecting a track decides what a tap does."""
+    go = bl.tracks_base_actions({**kwargs, TRACK_SELECT_KWARG: select})["go"]
+    assert (go["params"]["cmd"], go["itemsParams"]) == (cmd, items_params)
+    # playing goes to Now Playing; adding stays on the list
+    assert go["nextWindow"] == ("refresh" if cmd == "add" else "nowPlaying")
+
+
+def test_a_tap_plays_like_lyrion_when_the_player_has_no_setting() -> None:
+    """Without the setting a tap in a playlist plays it from the track, as Lyrion's default."""
+    go = bl.tracks_base_actions({"playlist_id": "7"})["go"]
+    assert (go["params"]["cmd"], go["itemsParams"]) == ("load", "playallParams")
+
+
+async def test_the_rows_of_a_playlist_carry_their_position_for_playing_from_there() -> None:
+    """PlayallParams names the row's position, which loads the playlist from it."""
+    tracks = AsyncMock(return_value=[_item("A", 1), _item("B", 2)])
+    playlists = SimpleNamespace(tracks=tracks)
+    page = await bl.get_playlist_tracks(_mass(playlists=playlists), "7", {"playlist_id": "7"})
+    assert [row["playallParams"] for row in page["item_loop"]] == [
+        {"play_index": 0},
+        {"play_index": 1},
     ]

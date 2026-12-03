@@ -66,6 +66,13 @@ from . import (
     haextras,
     sounds,
 )  # HA-EXTRAS
+from .constants import (
+    CONF_TRACK_SELECT,
+    TRACK_SELECT_ADD,
+    TRACK_SELECT_KWARG,
+    TRACK_SELECT_PLAY,
+    TRACK_SELECT_PLAY_ALL,
+)
 
 if TYPE_CHECKING:
     from aioslimproto import SlimServer
@@ -378,29 +385,36 @@ def tracks_base_actions(
     # The "load whole album from play_index" action needs an album_id in context. The other track
     # listings identify rows by track_id/uri, where a bare play_index would carry no identity.
     has_album_context = "album_id" in ctx
-    if has_album_context:
-        go_action = {
-            "player": 0,
-            "cmd": ["playlistcontrol"],
-            "itemsParams": "playallParams",
-            "nextWindow": "nowPlaying",
-            "params": {**common, "cmd": "load"},
-        }
+    play_from_here = {
+        "player": 0,
+        "cmd": ["playlistcontrol"],
+        "itemsParams": "playallParams",
+        "nextWindow": "nowPlaying",
+        "params": {**common, "cmd": "load"},
+    }
+    # Adding never interrupts playback or shows a menu, and _handle_playlistcontrol starts
+    # playback if the queue was idle. "nextWindow": "refresh" keeps the client on the list; without
+    # it the client opens a bare screen with just the song title.
+    add_one = {
+        "player": 0,
+        "cmd": ["playlistcontrol"],
+        "itemsParams": "commonParams",
+        "nextWindow": "refresh",
+        "params": {**ctx, "cmd": "add"},
+    }
+    play_one = {**add_one, "nextWindow": "nowPlaying", "params": {**ctx, "cmd": "load"}}
+    # A tap follows the player's setting (CONF_TRACK_SELECT); a list of search results or of all
+    # tracks has nothing after the track to play, and the album is always played from the track
+    # when tapping adds.
+    select = kwargs.get(TRACK_SELECT_KWARG, TRACK_SELECT_PLAY_ALL)
+    if select == TRACK_SELECT_PLAY:
+        go_action = play_one
+    elif select == TRACK_SELECT_ADD:
+        go_action = play_from_here if has_album_context else add_one
+    elif has_album_context or "playlist_id" in ctx or "podcast_id" in ctx:
+        go_action = play_from_here
     else:
-        # A tap on a track with no album context (root Tracks, playlist tracks, podcast episodes)
-        # always adds to the queue: it never interrupts playback or shows a menu, and
-        # _handle_playlistcontrol starts playback if the queue was idle. "nextWindow": "refresh"
-        # keeps the client on the list; without it the client opens a bare screen with just the song
-        # title.
-        go_action = {
-            "player": 0,
-            "cmd": ["playlistcontrol"],
-            "itemsParams": "commonParams",
-            "nextWindow": "refresh",
-            "params": {**ctx, "cmd": "add"},
-        }
-    # the Play button plays the track now, as on LMS; the tap above keeps adding it to the queue
-    play_action = {**go_action, "nextWindow": "nowPlaying", "params": {**ctx, "cmd": "load"}}
+        go_action = play_one
     # _index/_quantity mirror this listing's pagination. The rest comes from the original kwargs, so
     # playlist/podcast/search listings keep their container id or filter; "performance" is passed
     # only when present.
@@ -420,7 +434,8 @@ def tracks_base_actions(
         # (playlistcontrol album_id cmd:load play_index sort:albumtrack, no track_id). Only used
         # with an album context.
         "go": go_action,
-        "play": go_action if has_album_context else play_action,
+        # the Play button plays the track now, as on LMS, also where a tap adds it
+        "play": play_one if go_action is add_one else go_action,
         "add": {
             "player": 0,
             "cmd": ["playlistcontrol"],
@@ -904,7 +919,7 @@ def _all_track_rows(items: list[Any], _index: int = 0) -> list[dict[str, Any]]:
             "type": "audio",
             "style": "itemplay",
             "commonParams": {"track_id": str(item.item_id)},
-            # No goAction override: the base "go" action already adds to the queue.
+            # No goAction override: the base "go" action does what the player's setting says.
         }
         if item.album is not None:
             row["icon"] = cover_icon(item.album.item_id)
@@ -1069,12 +1084,12 @@ async def get_playlist_tracks(
     item_loop = []
     for i, item in enumerate(window):
         play_index = offset + i
-        # No goAction override: the base "go" action adds to the queue.
         row = {
             "text": item.name,
             "type": "audio",
             "style": "itemplay",
             "commonParams": {"uri": item.uri, "play_index": play_index},
+            "playallParams": {"play_index": play_index},
         }
         item_loop.append(row)
     return {
@@ -1259,12 +1274,12 @@ async def get_podcast_episodes(
     item_loop = []
     for i, item in enumerate(window):
         play_index = offset + i
-        # No goAction override: the base "go" action adds to the queue.
         row = {
             "text": item.name,
             "type": "audio",
             "style": "itemplay",
             "commonParams": {"uri": item.uri, "play_index": play_index},
+            "playallParams": {"play_index": play_index},
         }
         item_loop.append(row)
     return {
@@ -1977,6 +1992,11 @@ class BrowseLibraryHandler:
         if command != "browselibrary":
             raise NotImplementedError
 
+        if slim_command.player_id:
+            # the lists build what a tap on a track does from the player's setting
+            slim_command.kwargs[TRACK_SELECT_KWARG] = self.mass.config.get_protocol_value(
+                str(slim_command.player_id), CONF_TRACK_SELECT, TRACK_SELECT_PLAY_ALL
+            )
         return with_preset_actions(await self._browse_library(slim_command))
 
     async def _browse_library(self, slim_command: SlimCLICommand) -> dict[str, Any]:

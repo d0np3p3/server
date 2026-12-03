@@ -38,6 +38,15 @@
       "options": {
         "anonymous": "Browse as Anonymous"
       }
+    },
+    "track_select": {
+      "label": "When selecting a track",
+      "description": "What a tap on a track in a list does on the device. As Lyrion's \"Play Other Songs In Album\": play it and the tracks after it in its album, playlist or podcast (in search results and the list of all tracks, only the track), play only the track, or add it to the queue (an album still plays from the track). The Play button always plays.",
+      "options": {
+        "play_all": "Play it and the tracks after it",
+        "play": "Play only this track",
+        "add": "Add it to the queue"
+      }
     }
   },
   "manifest": {

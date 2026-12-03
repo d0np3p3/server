@@ -36,6 +36,7 @@ from . import browseuser, haextras  # HA-EXTRAS
 from .browselibrary import art_ref_for_item, cover_icon
 from .constants import (
     CONF_ENTRY_DISPLAY,
+    CONF_ENTRY_TRACK_SELECT,
     CONF_ENTRY_VISUALIZATION,
     CONF_STORED_MUTED,
     CONF_STORED_POWER,
@@ -254,6 +255,7 @@ class SqueezelitePlayer(PlayerProtocol):
             *base_entries,
             *preset_entries,
             CONF_ENTRY_SYNC_ADJUST,
+            CONF_ENTRY_TRACK_SELECT,
             CONF_ENTRY_DISPLAY,
             CONF_ENTRY_VISUALIZATION,
             CONF_ENTRY_PREFER_WAV_FOR_LIVE_SOURCES_DEFAULT_ENABLED,

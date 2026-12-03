@@ -1446,3 +1446,26 @@ async def test_the_button_of_a_preset_that_is_not_set_plays_nothing() -> None:
     mass.player_queues.play_media.assert_not_awaited()
     await player._handle_player_cli_event(_cli_event("button preset_2.single"))
     mass.player_queues.play_media.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "expected"),
+    [
+        ({"Model": "baby", "Firmware": "7.7.3-r16676"}, "community_firmware_recommended"),
+        ({"Model": "fab4", "Firmware": "7.8.0-r16754"}, "community_firmware_recommended"),
+        ({"Model": "baby", "Firmware": "9.0.2-r17160"}, "community_firmware_installed"),
+        ({"Model": "baby"}, "community_firmware_recommended"),
+        ({"Model": "squeezelite", "Firmware": "v1.9.0"}, None),
+        ({}, None),
+    ],
+)
+def test_a_radio_or_touch_is_pointed_to_the_community_firmware(
+    capabilities: dict[str, str], expected: str | None
+) -> None:
+    """Logitech's last firmware (7.x) gets a recommendation; the community firmware (8+) a note."""
+    player, _mass = _player_with_mocked_mass()
+    player.client = SimpleNamespace(_capabilities=capabilities)
+    hint = player._firmware_hint()
+    assert [entry.key for entry in hint] == ([expected] if expected else [])
+    if hint:
+        assert hint[0].translation_params == [capabilities.get("Firmware", "?")]

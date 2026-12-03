@@ -50,6 +50,12 @@
         "play": "Play only this track",
         "add": "Add it to the queue"
       }
+    },
+    "community_firmware_recommended": {
+      "label": "Firmware {0}: Logitech's last firmware. The community firmware by Ralph Irving is recommended (it fixes Wi-Fi drops and other bugs, and keeps the device up to date). Music Assistant does not install firmware: update once through Lyrion Music Server and its Community Firmware plugin, as the Lyrion forum describes in \"How (and why) to install the community firmware, step by step\", then come back."
+    },
+    "community_firmware_installed": {
+      "label": "Firmware {0}: the community firmware by Ralph Irving. Newer builds are listed in its changelog (ralph_irving.gitlab.io/lms-community-firmware); they are installed through Lyrion Music Server and its Community Firmware plugin."
     }
   },
   "manifest": {

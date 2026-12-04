@@ -248,7 +248,7 @@ async def test_no_album_means_no_tracks() -> None:
         (bl.get_playlists, "playlists", "playlist", None, ["playlistinfo", "items"]),
         (bl.get_radio_stations, "radio", "radio", "play", ["trackinfo", "items"]),
         (bl.get_audiobooks, "audiobooks", "audiobook", "play", ["trackinfo", "items"]),
-        (bl.get_podcasts, "podcasts", "podcast", None, ["playlistinfo", "items"]),
+        (bl.get_podcasts, "podcasts", "podcast", None, ["browselibrary", "items"]),
     ],
 )
 async def test_the_other_lists_use_their_own_icon_ids_and_actions(
@@ -641,6 +641,7 @@ async def test_the_ha_extras_module_gets_to_answer_first(
         ("playlistcontrol", "_handle_playlistcontrol"),
         ("trackinfo", "_handle_trackinfo"),
         ("albuminfo", "_handle_albuminfo"),
+        ("playlistinfo", "_handle_playlistinfo"),
         ("artistinfo", "_handle_artistinfo"),
         ("contextmenu", "_handle_contextmenu"),
         ("playlist", "_handle_playlist"),

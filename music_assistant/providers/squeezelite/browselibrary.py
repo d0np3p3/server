@@ -310,6 +310,16 @@ def playlists_base_actions(kwargs: dict[str, Any]) -> dict[str, Any]:
     return _container_base_actions(kwargs, "playlistinfo")
 
 
+def podcasts_base_actions(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Return base.actions for a podcasts item_loop."""
+    actions = _container_base_actions(kwargs, "playlistinfo")
+    # Playing every episode of a podcast is not how podcasts are listened to, so a long press has
+    # no menu of its own: it opens the episodes, as a tap does.
+    go = actions["go"]
+    actions["more"] = {**go, "params": dict(go["params"])}
+    return actions
+
+
 def tracks_base_actions(
     kwargs: dict[str, Any], index: int | None = 0, quantity: int | None = None
 ) -> dict[str, Any]:
@@ -1166,7 +1176,7 @@ async def get_podcasts(
         search=search,
         favorite_only=favorite_only,
         window_style="icon_list",
-        base_actions=playlists_base_actions(kwargs),
+        base_actions=podcasts_base_actions(kwargs),
     )
 
 
@@ -1258,7 +1268,7 @@ async def get_search_all(
         tracks_base_actions(kwargs),
         playlists_base_actions(kwargs),
         tracks_base_actions(kwargs),
-        playlists_base_actions(kwargs),
+        podcasts_base_actions(kwargs),
         tracks_base_actions(kwargs),
     ]
     combined = []
@@ -1341,7 +1351,7 @@ async def get_favorites_all(
             "podcasts",
             mass.music.podcasts.library_count(favorite_only=True),
             lambda idx, qty: get_podcasts(mass, kwargs, idx, qty, None, favorite_only=True),
-            playlists_base_actions(kwargs),
+            podcasts_base_actions(kwargs),
         ),
         (
             "radio",
@@ -1825,6 +1835,7 @@ class BrowseLibraryHandler:
             "playlistcontrol": self._handle_playlistcontrol,
             "trackinfo": self._handle_trackinfo,
             "albuminfo": self._handle_albuminfo,
+            "playlistinfo": self._handle_playlistinfo,
             "artistinfo": self._handle_artistinfo,
             "contextmenu": self._handle_contextmenu,
             "playlist": self._handle_playlist,
@@ -2059,9 +2070,11 @@ class BrowseLibraryHandler:
             return
 
         for key, kind in (("playlist_id", "playlist"), ("podcast_id", "podcast")):
+            # A playlist can be queued whole; a podcast only from an episode on (play_index), as
+            # playing every episode of one is not how podcasts are listened to.
             if (
                 (container_id := kwargs.get(key)) is not None
-                and kwargs.get("play_index") is not None
+                and (kwargs.get("play_index") is not None or kind == "playlist")
                 and kwargs.get("track_id") is None
                 and kwargs.get("uri") is None
             ):
@@ -2070,7 +2083,7 @@ class BrowseLibraryHandler:
                     queue_option,
                     kind,
                     container_id,
-                    kwargs["play_index"],
+                    kwargs.get("play_index"),
                     _start_if_idle,
                 )
                 return
@@ -2504,16 +2517,12 @@ class BrowseLibraryHandler:
         base_params = {"track_id": track_id} if track_id is not None else {"uri": uri}
 
         item_loop = _queue_option_rows(base_params)
-        # A song inside an album, playlist or podcast also offers to play that whole list from here,
+        # A song inside an album or playlist also offers to play that whole list from here,
         # first in the menu as in the Music Assistant app ("Play Album from here"). The row sends
         # the container id and the song's position (tracks_base_actions' rows carry play_index in
         # commonParams); _playlistcontrol queues the container.
         play_index = kwargs.get("play_index")
-        for key, label in (
-            ("album_id", "Album"),
-            ("playlist_id", "Playlist"),
-            ("podcast_id", "Podcast"),
-        ):
+        for key, label in (("album_id", "Album"), ("playlist_id", "Playlist")):
             if play_index is not None and kwargs.get(key) is not None:
                 params = {key: kwargs[key], "play_index": play_index}
                 item_loop.insert(0, _queue_option_row(f"Play {label} from here", params, "load"))
@@ -2540,6 +2549,24 @@ class BrowseLibraryHandler:
 
         item_loop = _queue_option_rows(base_params)
         return _text_list_menu(item_loop)
+
+    async def _handle_playlistinfo(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Handle the "more" action's playlistinfo/items command (long-press on a playlist row).
+
+        Offers the same options as _handle_albuminfo, applied to the whole playlist.
+
+        :param slim_command: The command the device sent.
+        """
+        # Sent from playlists_base_actions' "more" entry; a podcast row never gets here, its long
+        # press opens the episodes (see podcasts_base_actions).
+        kwargs = slim_command.kwargs
+        playlist_id = kwargs.get("playlist_id")
+        uri = kwargs.get("uri")
+        if playlist_id is None and uri is None:
+            raise NotImplementedError
+        base_params = {"playlist_id": playlist_id} if playlist_id is not None else {"uri": uri}
+        return _text_list_menu(_queue_option_rows(base_params))
 
     async def _handle_artistinfo(self, slim_command: SlimCLICommand) -> dict[str, Any]:
         """

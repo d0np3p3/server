@@ -107,7 +107,7 @@ async def test_a_library_track_is_queued_by_its_uri() -> None:
     [
         {"cmd": "nonsense", "uri": "x://1"},
         {"cmd": "load"},
-        {"cmd": "load", "playlist_id": 5},
+        {"cmd": "load", "podcast_id": 5},
         {},
     ],
 )
@@ -491,7 +491,7 @@ async def test_a_track_menu_offers_the_five_options_for_that_track() -> None:
 
 @pytest.mark.parametrize(
     ("key", "label"),
-    [("album_id", "Album"), ("playlist_id", "Playlist"), ("podcast_id", "Podcast")],
+    [("album_id", "Album"), ("playlist_id", "Playlist")],
 )
 async def test_a_song_inside_a_list_offers_to_play_the_list_from_there(
     key: str, label: str
@@ -506,6 +506,40 @@ async def test_a_song_inside_a_list_offers_to_play_the_list_from_there(
     # without the position there is nothing to start from
     plain = await handler._handle_trackinfo(_cmd("trackinfo", track_id=9, **{key: 12}))
     assert len(plain["item_loop"]) == 5
+
+
+async def test_an_episode_does_not_offer_to_play_the_podcast_from_there() -> None:
+    """Playing every episode of a podcast is not how podcasts are listened to."""
+    handler = _handler()
+    menu = await handler._handle_trackinfo(
+        _cmd("trackinfo", uri="x://ep/1", play_index=3, podcast_id=12)
+    )
+    assert menu["item_loop"][0]["text"] == "Play Now (keep queue)"
+    assert len(menu["item_loop"]) == 5
+
+
+async def test_a_playlist_menu_applies_the_options_to_the_whole_playlist() -> None:
+    """A playlist is identified by id (or uri), like an album."""
+    handler = _handler()
+    menu = await handler._handle_playlistinfo(_cmd("playlistinfo", playlist_id=5))
+    assert len(menu["item_loop"]) == 5
+    assert {r["actions"]["go"]["params"]["playlist_id"] for r in menu["item_loop"]} == {5}
+    by_uri = await handler._handle_playlistinfo(_cmd("playlistinfo", uri="library://playlist/5"))
+    assert "uri" in by_uri["item_loop"][0]["actions"]["go"]["params"]
+    with pytest.raises(NotImplementedError):
+        await handler._handle_playlistinfo(_cmd("playlistinfo"))
+
+
+async def test_a_whole_playlist_is_queued_but_a_whole_podcast_is_not() -> None:
+    """A playlist needs no position; a podcast is only queued from an episode on."""
+    handler = _handler()
+    handler._queue_container = AsyncMock()
+    await handler._playlistcontrol(_command(cmd="load", playlist_id=5))
+    assert handler._queue_container.await_args.args[2:5] == ("playlist", 5, None)
+    handler._queue_container.reset_mock()
+    with pytest.raises(NotImplementedError):
+        await handler._playlistcontrol(_command(cmd="load", podcast_id=6))
+    handler._queue_container.assert_not_awaited()
 
 
 async def test_album_and_artist_menus_apply_the_options_to_the_whole_item() -> None:

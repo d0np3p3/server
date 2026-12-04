@@ -210,6 +210,16 @@ def test_album_and_playlist_templates_differ_only_in_the_info_command() -> None:
     assert {"go", "more", "play", "add", "add-hold"} <= set(albums)
 
 
+def test_a_podcast_opens_its_episodes_on_a_long_press_as_on_a_tap() -> None:
+    """A podcast has no menu of its own: playing every episode is not how podcasts are used."""
+    podcasts = bl.podcasts_base_actions({"artist_id": 4})
+    assert podcasts["more"] == podcasts["go"]
+    assert podcasts["more"] is not podcasts["go"]
+    assert "window" not in podcasts["more"]
+    # the playlist keeps its menu
+    assert bl.playlists_base_actions({})["more"]["cmd"] == ["playlistinfo", "items"]
+
+
 def test_rows_marks_unavailable_items_only_when_asked() -> None:
     """Each item becomes a row; unavailable ones get the (offline) treatment unless disabled."""
     items = [_item("A"), _item("B", available=False)]

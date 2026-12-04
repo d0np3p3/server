@@ -307,229 +307,139 @@ async def test_presets_get_an_icon_for_every_kind_of_item(
         assert icon == expected_icon
 
 
-async def _connected_with_volume(
-    saved: list[Any] | None = None, stored: dict[str, Any] | None = None
+def _saved(mass: MagicMock, key: str) -> list[Any]:
+    """Return the values saved to the protocol config under a key, in order."""
+    return [
+        call.args[2]
+        for call in mass.config.set_protocol_value.call_args_list
+        if call.args[1] == key
+    ]
+
+
+async def _set_up_player(
+    stored: dict[str, Any] | None = None,
 ) -> tuple[SqueezelitePlayer, MagicMock]:
+    """Return a player that has been set up, with the writes of its setup forgotten."""
     player, mass = _connecting_player(set(), stored=stored)
-    mass.cache.get = AsyncMock(side_effect=lambda key, **_k: saved if key == "p1" else None)
-    mass.cache.set = AsyncMock()
     await player.setup()
-    player.update_state = MagicMock()  # type: ignore[method-assign,misc]
-
-    async def set_level(level: int) -> None:
-        player.client.volume_level = level
-
-    player.client.volume_set = AsyncMock(side_effect=set_level)
-    player.client.mute.reset_mock()
-    player.client.volume_set.reset_mock()
     mass.config.set_protocol_value.reset_mock()
     return player, mass
 
 
-def _saved_volume(mass: MagicMock) -> list[Any]:
-    """Return [muted, volume] as the last saved to the player config."""
-    saved = {call.args[1]: call.args[2] for call in mass.config.set_protocol_value.call_args_list}
-    return [saved[CONF_STORED_MUTED], saved[CONF_STORED_VOLUME]]
+def _update(player: SqueezelitePlayer) -> None:
+    """Let the player handle an update of its client, as the library signals it."""
+    with (
+        patch.object(player, "update_state"),
+        patch.object(player, "_report_delivered_format"),
+    ):
+        player.handle_slim_event(SlimEvent(type=SlimEventType.PLAYER_UPDATED, player_id="p1"))
 
 
-async def test_muting_silences_the_volume_and_leaves_the_audio_output_on() -> None:
-    """The protocol mute would tear the playing stream down, so the volume goes to 0."""
-    try:
-        player, mass = await _connected_with_volume()
-        await player.volume_mute(True)
-        player.client.volume_set.assert_awaited_once_with(0)
-        player.client.mute.assert_not_awaited()
-        assert player._muted_volume == 50
-        assert _saved_volume(mass) == [True, 50]
-    finally:
-        patch.stopall()
+async def test_the_player_offers_its_mute_to_music_assistant() -> None:
+    """The library mutes with zero gain, so the mute is safe to offer and Music Assistant shows it."""
+    provider = MagicMock()
+    client = MagicMock(player_id="p1", device_model="Squeezebox", max_sample_rate=192000)
+    player = SqueezelitePlayer(provider, "p1", client)
 
-
-async def test_unmuting_returns_to_the_volume_from_before() -> None:
-    """The level at the time of muting comes back, and muting twice does not lose it."""
-    try:
-        player, mass = await _connected_with_volume()
-        await player.volume_mute(True)
-        player.client.volume_level = 0
-        await player.volume_mute(True)
-        player.client.volume_set.reset_mock()
-        await player.volume_mute(False)
-        player.client.volume_set.assert_awaited_once_with(50)
-        assert player._muted_volume is None
-        assert _saved_volume(mass) == [False, 50]
-        player.client.volume_set.reset_mock()
-        await player.volume_mute(False)
-        player.client.volume_set.assert_not_awaited()
-    finally:
-        patch.stopall()
-
-
-async def test_the_volume_set_while_muted_is_what_unmuting_returns_to() -> None:
-    """Changing the volume while muted stays silent until the player is unmuted."""
-    try:
-        player, mass = await _connected_with_volume()
-        await player.volume_mute(True)
-        player.client.volume_set.reset_mock()
-        await player.volume_set(30)
-        player.client.volume_set.assert_not_awaited()
-        assert _saved_volume(mass) == [True, 30]
-        await player.volume_mute(False)
-        player.client.volume_set.assert_awaited_once_with(30)
-    finally:
-        patch.stopall()
-
-
-async def test_the_reported_volume_is_the_real_one_while_muted() -> None:
-    """The mute does not show as a volume of 0, and raising it on the device unmutes."""
-    try:
-        player, _mass = await _connected_with_volume()
-        await player.volume_mute(True)
-        player.client.volume_level = 0
-        player.update_attributes()
-        assert player._attr_volume_muted is True
-        assert player._attr_volume_level == 50
-        player.client.volume_level = 20
-        player.update_attributes()
-        assert player._attr_volume_muted is False
-        assert player._attr_volume_level == 20  # type: ignore[unreachable]
-    finally:
-        patch.stopall()
+    assert PlayerFeature.VOLUME_MUTE in player.supported_features
 
 
 @pytest.mark.parametrize("muted", [True, False])
-async def test_a_saved_mute_is_restored_without_switching_the_output_off(muted: bool) -> None:
-    """A saved mute is silence by volume; the volume itself was restored on connect."""
-    try:
-        player, _mass = _connecting_player(
-            set(), stored={CONF_STORED_VOLUME: 40, CONF_STORED_MUTED: muted}
-        )
-        player.client.volume_level = 40
-        await player.setup()
-        if muted:
-            player.client.volume_set.assert_awaited_once_with(0)
-        else:
-            player.client.volume_set.assert_not_awaited()
-        assert player._muted_volume == (40 if muted else None)
-    finally:
-        patch.stopall()
+async def test_the_mute_goes_to_the_client(muted: bool) -> None:
+    """The library's mute silences the player with zero gain and keeps the level."""
+    player, _mass = await _set_up_player()
+
+    await player.volume_mute(muted)
+
+    player.client.mute.assert_awaited_once_with(muted)
+    player.client.volume_set.assert_not_awaited()
 
 
-async def test_a_muted_audio_output_is_switched_on_after_connecting() -> None:
-    """The output is on after a connect, as a mute is silence by volume."""
-    try:
-        player, _mass = _connecting_player(set(), stored={CONF_STORED_VOLUME: 40})
-        player.client.muted = True
-        await player.setup()
-        player.client.mute.assert_awaited_once_with(False)
-    finally:
-        patch.stopall()
+async def test_the_mute_is_reported_as_the_client_has_it() -> None:
+    """Music Assistant is told the mute, and the volume is the level the player returns to."""
+    player, _mass = await _set_up_player()
+    player.client.muted = True
+    player.client.volume_level = 40
+
+    player.update_attributes()
+
+    assert player.volume_muted is True
+    assert player.volume_level == 40
 
 
-async def test_volume_and_mute_are_stored_in_the_player_config_not_the_cache() -> None:
-    """The saved volume does not expire: while muted it is the volume that unmuting returns to."""
-    try:
-        player, mass = await _connected_with_volume()
-        await player.volume_set(100)
-        assert _saved_volume(mass) == [False, 100]
-        player.client.volume_level = 100
-        await player.volume_mute(True)
-        assert _saved_volume(mass) == [True, 100]
-        mass.cache.set.assert_not_awaited()
-    finally:
-        patch.stopall()
+async def test_a_saved_mute_is_restored_on_connect() -> None:
+    """A player that was muted when it went away comes back muted, until it is unmuted."""
+    player, mass = _connecting_player(
+        set(), stored={CONF_STORED_VOLUME: 50, CONF_STORED_MUTED: True}
+    )
+
+    await player.setup()
+
+    player.client.mute.assert_awaited_once_with(True)
+    mass.players.register.assert_awaited_once_with(player)
 
 
-async def test_a_volume_changed_on_the_device_is_saved_once() -> None:
-    """A change from the device does not come through volume_set, so it is saved on its update."""
-    try:
-        player, mass = await _connected_with_volume()
-        player.client.volume_level = 30
-        player.update_attributes()
-        assert _saved_volume(mass) == [False, 30]
-        saves = mass.config.set_protocol_value.call_count
-        player.update_attributes()
-        assert mass.config.set_protocol_value.call_count == saves
-    finally:
-        patch.stopall()
+@pytest.mark.parametrize("stored", [{CONF_STORED_VOLUME: 50}, {CONF_STORED_MUTED: False}])
+async def test_a_player_that_was_not_muted_is_not_muted_on_connect(stored: dict[str, Any]) -> None:
+    """Nothing saved, or a saved unmuted state, leaves the player as it connected."""
+    player, _mass = _connecting_player(set(), stored=stored)
+
+    await player.setup()
+
+    player.client.mute.assert_not_awaited()
 
 
-async def test_nothing_is_saved_while_the_volume_stays_as_it_was() -> None:
-    """Every player event updates the attributes, and only a change is saved."""
-    try:
-        player, mass = await _connected_with_volume(stored={CONF_STORED_VOLUME: 50})
-        player.update_attributes()
-        player.update_attributes()
-        mass.config.set_protocol_value.assert_not_called()
-    finally:
-        patch.stopall()
+async def test_the_mute_a_player_starts_with_is_not_saved_over_the_remembered_one() -> None:
+    """The client starts unmuted: connecting must not replace a saved mute before it is restored."""
+    player, mass = _connecting_player(
+        set(), stored={CONF_STORED_VOLUME: 50, CONF_STORED_MUTED: True}
+    )
+    player.client.muted = False
+
+    _update(player)
+
+    assert _saved(mass, CONF_STORED_MUTED) == []
+
+
+async def test_a_change_of_the_mute_after_connecting_is_saved_once() -> None:
+    """A mute or an unmute, made on the device or in Music Assistant, is kept for the next connect."""
+    player, mass = await _set_up_player()
+
+    player.client.muted = True
+    _update(player)
+    _update(player)
+    assert _saved(mass, CONF_STORED_MUTED) == [True]
+
+    player.client.muted = False
+    _update(player)
+    assert _saved(mass, CONF_STORED_MUTED) == [True, False]
 
 
 async def test_the_restored_volume_is_not_saved_again() -> None:
     """The volume a player starts with is the saved one, so connecting saves nothing."""
-    try:
-        player, mass = _connecting_player(set(), stored={CONF_STORED_VOLUME: 35})
-        # restored on connect, by the provider's _get_initial_volume
-        player.client.volume_level = 35
-        await player.setup()
-        player.update_attributes()
-        player.client.volume_set.assert_not_awaited()
-        mass.config.set_protocol_value.assert_not_called()
-    finally:
-        patch.stopall()
+    player, mass = _connecting_player(set(), stored={CONF_STORED_VOLUME: 35})
+    # restored on connect, by the provider's _get_initial_volume
+    player.client.volume_level = 35
+
+    await player.setup()
+    _update(player)
+
+    player.client.volume_set.assert_not_awaited()
+    mass.config.set_protocol_value.assert_not_called()
 
 
 async def test_a_volume_from_the_legacy_cache_is_carried_into_the_player_config() -> None:
     """Connecting copies the volume restored from the cache entry over once, before it expires."""
-    try:
-        player, mass = _connecting_player(set(), stored={})
-        # restored on connect from the legacy cache entry, by the provider's _get_initial_volume
-        player.client.volume_level = 55
-        await player.setup()
-        assert _saved_volume(mass) == [False, 55]
-        mass.config.set_protocol_value.reset_mock()
-        player.update_attributes()
-        mass.config.set_protocol_value.assert_not_called()
-    finally:
-        patch.stopall()
+    player, mass = _connecting_player(set(), stored={})
+    # restored on connect from the legacy cache entry, by the provider's _get_initial_volume
+    player.client.volume_level = 55
 
+    await player.setup()
 
-async def test_nothing_is_saved_before_the_player_is_set_up() -> None:
-    """The player config of a player that is not registered yet cannot be written."""
-    try:
-        player, mass = _connecting_player(set())
-        player.client.volume_level = 30
-        player.update_attributes()
-        mass.config.set_protocol_value.assert_not_called()
-    finally:
-        patch.stopall()
-
-
-async def test_a_disconnected_player_is_not_saved() -> None:
-    """The volume of a client that is gone is not a change the user made."""
-    try:
-        player, mass = await _connected_with_volume()
-        player.client.connected = False
-        player.client.volume_level = 30
-        player.update_attributes()
-        mass.config.set_protocol_value.assert_not_called()
-    finally:
-        patch.stopall()
-
-
-async def test_raising_the_volume_on_the_device_while_muted_saves_the_unmuted_state() -> None:
-    """A mute by volume 0 saves nothing new, and raising it on the device ends the mute."""
-    try:
-        player, mass = await _connected_with_volume()
-        await player.volume_mute(True)
-        player.client.volume_level = 0
-        mass.config.set_protocol_value.reset_mock()
-        player.update_attributes()
-        mass.config.set_protocol_value.assert_not_called()
-        player.client.volume_level = 20
-        player.update_attributes()
-        assert _saved_volume(mass) == [False, 20]
-    finally:
-        patch.stopall()
+    assert _saved(mass, CONF_STORED_VOLUME) == [55]
+    mass.config.set_protocol_value.reset_mock()
+    _update(player)
+    mass.config.set_protocol_value.assert_not_called()
 
 
 async def test_play_media_resets_elapsed_anchor() -> None:
@@ -685,8 +595,8 @@ async def test_volume_changed_on_the_player_is_stored() -> None:
         assert stored[CONF_STORED_VOLUME] == 65
 
         player.handle_slim_event(event)
-        # the volume and the mute, once
-        assert mass.config.set_protocol_value.call_count == 2
+        # the volume, once
+        assert mass.config.set_protocol_value.call_count == 1
 
 
 def _connecting_player(

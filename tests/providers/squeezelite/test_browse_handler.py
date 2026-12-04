@@ -997,28 +997,6 @@ async def test_an_empty_item_loop_is_left_out_of_the_reply() -> None:
     assert "item_loop" not in result
 
 
-@pytest.mark.parametrize(
-    ("muted", "level", "expected"),
-    [(True, 40, -40), (False, 40, 40), (True, 0, 40), (None, 40, 40)],
-)
-async def test_a_muted_players_status_volume_is_negative(
-    muted: bool | None, level: int, expected: int
-) -> None:
-    """A muted player reports its negated level; with none to negate the built-in's stays."""
-    handler = _status_handler(_queue(), built_in={"mixer volume": 40})
-    handler.protocol = SimpleNamespace(volume_muted=muted, volume_level=level)
-    result = await handler._handle_queue_status(_status_cmd("-", 1))
-    assert result["mixer volume"] == expected
-
-
-async def test_the_status_of_an_unknown_player_keeps_its_volume() -> None:
-    """A player Music Assistant does not know is not reported as muted."""
-    handler = _status_handler(_queue(), built_in={"mixer volume": 40})
-    handler.protocol = None
-    result = await handler._handle_queue_status(_status_cmd("-", 1))
-    assert result["mixer volume"] == 40
-
-
 @pytest.mark.parametrize("cmd", ["load", "add"])
 async def test_picking_a_radio_station_replaces_the_queue_and_plays(cmd: str) -> None:
     """A station never ends, so it is not queued behind what is there: it replaces the queue."""

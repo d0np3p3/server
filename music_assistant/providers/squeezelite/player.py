@@ -105,14 +105,9 @@ class SqueezelitePlayer(PlayerProtocol):
     sendspin_bridge: SendspinSqueezeliteBridge | None = None
     # set once the player is set up: a state reported before that is not saved
     _power_tracking: bool = False
-    # the volume to return to while muted: the player is muted by setting its volume to 0 (see
-    # volume_mute), so this is None when it is not muted
-    _muted_volume: int | None = None
-    # set once the saved volume has been restored: the volume a player starts with is not a choice
-    # made by the user, so it is not saved
-    _volume_tracking: bool = False
-    # the volume and mute that were saved last, so a change made on the device is saved once
-    _saved_volume_state: tuple[int, bool] | None = None
+    # set once the saved mute has been restored: the mute a player starts with is not a choice made
+    # by the user, so it is not saved
+    _mute_tracking: bool = False
 
     def __init__(
         self,
@@ -129,6 +124,7 @@ class SqueezelitePlayer(PlayerProtocol):
             PlayerFeature.PLAY_MEDIA,
             PlayerFeature.MULTI_DEVICE_DSP,
             PlayerFeature.VOLUME_SET,
+            PlayerFeature.VOLUME_MUTE,
             PlayerFeature.PAUSE,
             PlayerFeature.ENQUEUE,
             PlayerFeature.GAPLESS_PLAYBACK,
@@ -201,34 +197,23 @@ class SqueezelitePlayer(PlayerProtocol):
     async def setup(self) -> None:
         """Set up the player and register it."""
         protocol_id = self.client.player_id
-        self._volume_tracking = False
+        self._mute_tracking = False
         self.logger.info("Player %s connected", self.client.name or protocol_id)
         # update all dynamic attributes
         self.update_attributes()
-        # its volume was restored on connect, by the provider's _get_initial_volume; the mute is
-        # restored here, as the volume set to 0 (see volume_mute)
-        stored_volume = self.mass.config.get_protocol_value(protocol_id, CONF_STORED_VOLUME)
-        init_muted = stored_volume is not None and bool(
-            self.mass.config.get_protocol_value(protocol_id, CONF_STORED_MUTED, False)
-        )
+        # its volume was restored on connect, by the provider's _get_initial_volume
         await self.client.stop()
-        # the audio output must be on whatever the saved mute is, as it is muted with the volume;
-        # nothing else is sent, as a WiiM keeps the first of two quick volume commands
-        if self.client.muted:
-            await self.client.mute(False)
-        if init_muted:
-            self._muted_volume = self.client.volume_level
-            await self.client.volume_set(0)
+        # its mute is restored here (the library has no hook for it): a muted player stays muted
+        # after a restart or a power loss, until it is unmuted
+        if self.mass.config.get_protocol_value(protocol_id, CONF_STORED_MUTED, False) is True:
+            await self.client.mute(True)
+            self.update_attributes()
         await self.mass.players.register(self)
-        if stored_volume is None:
-            # carries a volume from the legacy cache over before that entry expires; only after
-            # the attach, which creates the record of a new protocol
-            self._save_volume_state()
-        else:
-            # what was restored is the saved state, so only a later change is saved
-            volume = self._muted_volume if init_muted else self.client.volume_level
-            self._saved_volume_state = (cast("int", volume), init_muted)
-        self._volume_tracking = True
+        # carries a volume from the legacy cache over before that entry expires; only after the
+        # attach, which creates the record of a new protocol
+        self._store_volume()
+        # from here on a change of the mute is kept for the next connect
+        self._mute_tracking = True
         # its power state was restored on connect, by the provider's _get_initial_power; from
         # here on a change is kept for the next connect
         self._power_tracking = PlayerFeature.POWER in self.supported_features
@@ -271,29 +256,11 @@ class SqueezelitePlayer(PlayerProtocol):
 
     async def volume_set(self, volume_level: int) -> None:
         """Handle VOLUME_SET command on the player."""
-        if self._muted_volume is not None:
-            # stays silent while muted; the level is what unmuting returns to
-            self._muted_volume = volume_level
-        else:
-            await self.client.volume_set(volume_level)
-        self._save_volume_state()
+        await self.client.volume_set(volume_level)
 
     async def volume_mute(self, muted: bool) -> None:
         """Handle VOLUME MUTE command on the player."""
-        # The protocol's mute switches the audio output off, which squeezelite and SqueezePlay
-        # treat like a power off: the stream that is playing is torn down and is not brought back
-        # by unmuting. So muting sets the volume to 0 and unmuting returns it to the level it had.
-        if muted == (self._muted_volume is not None):
-            return
-        if muted:
-            self._muted_volume = self.client.volume_level
-            await self.client.volume_set(0)
-        else:
-            level, self._muted_volume = self._muted_volume, None
-            await self.client.volume_set(level or 0)
-        self._save_volume_state()
-        self.update_attributes()
-        self.update_state()
+        await self.client.mute(muted)
 
     async def power(self, powered: bool) -> None:
         """Handle POWER command on the player."""
@@ -388,6 +355,9 @@ class SqueezelitePlayer(PlayerProtocol):
         # all other: update attributes and update state
         self.update_attributes()
         self.update_state()
+        self._store_volume()
+        if self._mute_tracking:
+            self._store_muted()
         self._report_delivered_format()
 
     def update_attributes(self) -> None:
@@ -403,17 +373,8 @@ class SqueezelitePlayer(PlayerProtocol):
             )
         old_state = self._attr_playback_state
         self._attr_playback_state = STATE_MAP[self.client.state]
-        if self._muted_volume is not None and self.client.volume_level != 0:
-            # the volume was raised on the device while muted, which ends the mute
-            self._muted_volume = None
-        self._attr_volume_level = (
-            self.client.volume_level if self._muted_volume is None else self._muted_volume
-        )
-        self._attr_volume_muted = self._muted_volume is not None
-        if self._volume_tracking and self.client.connected:
-            # a volume or mute changed on the device does not come through volume_set or
-            # volume_mute, so it is saved here
-            self._save_volume_state(changed_only=True)
+        self._attr_volume_level = self.client.volume_level
+        self._attr_volume_muted = self.client.muted
         self._attr_device_info = DeviceInfo(
             model=self.client.device_model,
             manufacturer=self.client.device_type,
@@ -714,23 +675,18 @@ class SqueezelitePlayer(PlayerProtocol):
             visualisation=SlimVisualisationType(visualization), disabled=not display_enabled
         )
 
-    def _save_volume_state(self, *, changed_only: bool = False) -> None:
-        """
-        Remember the mute and the volume for the next connection.
+    def _store_volume(self) -> None:
+        """Keep the current volume in the protocol config so it survives a reconnect."""
+        volume = self.client.volume_level
+        if volume != self.mass.config.get_protocol_value(self.protocol_id, CONF_STORED_VOLUME):
+            self.mass.config.set_protocol_value(self.protocol_id, CONF_STORED_VOLUME, volume)
 
-        :param changed_only: Skip the save when the state is the one saved last.
-        """
-        # stored in the player config so it does not expire while the volume is controlled
-        # elsewhere (e.g. by an AVR) and these commands never arrive; while muted it is the
-        # volume that unmuting returns to
-        muted_volume = self._muted_volume
-        muted = muted_volume is not None
-        volume = self.client.volume_level if muted_volume is None else muted_volume
-        if changed_only and self._saved_volume_state == (volume, muted):
-            return
-        self._saved_volume_state = (volume, muted)
-        self.mass.config.set_protocol_value(self.protocol_id, CONF_STORED_VOLUME, volume)
-        self.mass.config.set_protocol_value(self.protocol_id, CONF_STORED_MUTED, muted)
+    def _store_muted(self) -> None:
+        """Keep the mute in the protocol config so it survives a reconnect."""
+        muted = self.client.muted
+        stored = self.mass.config.get_protocol_value(self.protocol_id, CONF_STORED_MUTED, False)
+        if muted != (stored is True):
+            self.mass.config.set_protocol_value(self.protocol_id, CONF_STORED_MUTED, muted)
 
     def _sync_elapsed_after_flush(self) -> None:
         """Drop an old-stream heartbeat that landed before the flush."""

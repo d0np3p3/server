@@ -68,7 +68,6 @@ if TYPE_CHECKING:
     from music_assistant.controllers.music.media.base import MediaControllerBase
     from music_assistant.mass import MusicAssistant
 
-    from .player import SqueezelitePlayer
     from .provider import SqueezelitePlayerProvider
 
 logger = logging.getLogger("music_assistant.squeezelite.browselibrary")
@@ -1846,7 +1845,6 @@ class BrowseLibraryHandler:
             "pause": self._handle_pause,
             "stop": self._handle_stop,
             "mode": self._handle_mode,
-            "mixer": self._handle_mixer,
             "time": self._handle_time,
         }
         if (handler := handlers.get(command)) is not None:
@@ -2837,44 +2835,6 @@ class BrowseLibraryHandler:
             raise NotImplementedError
         await handler(dataclasses.replace(slim_command, command=sub, args=slim_command.args[1:]))
 
-    async def _handle_mixer(self, slim_command: SlimCLICommand) -> int | None:
-        """
-        Handle `mixer muting` through the player's own mute, which silences it with the volume.
-
-        The volume query of a muted player answers with its negated volume, as the status does.
-        The volume itself, and anything else of `mixer`, is the built-in handler's.
-
-        :param slim_command: The command the device sent.
-        """
-        # The built-in sends the protocol's mute, which switches the audio output off and breaks
-        # the stream that is playing (see SqueezelitePlayer.volume_mute).
-        args = slim_command.args
-        player_id = slim_command.player_id
-        if [str(arg) for arg in args[:2]] == ["volume", "?"] and (
-            muted_level := self._muted_level(player_id)
-        ):
-            return muted_level
-        # the protocol of the device, which mutes it with the volume
-        protocol = (
-            cast("SqueezelitePlayer | None", self.provider.get_protocol(player_id))
-            if player_id
-            else None
-        )
-        if protocol is None or len(args) < 1 or str(args[0]) != "muting":
-            raise NotImplementedError
-        value = str(args[1]) if len(args) > 1 else "toggle"
-        if value == "?":
-            return int(bool(protocol.volume_muted))
-        if value == "toggle":
-            muted = not protocol.volume_muted
-        else:
-            try:
-                muted = bool(int(value))
-            except ValueError:
-                raise NotImplementedError from None
-        await protocol.volume_mute(muted)
-        return None
-
     async def _handle_time(self, slim_command: SlimCLICommand) -> None:
         """
         Handle a seek (`time N`, `time +N`, `time -N`) through Music Assistant's queue.
@@ -3037,14 +2997,6 @@ class BrowseLibraryHandler:
         result = await self._queue_status(slim_command)
         if not result.get("item_loop"):
             result.pop("item_loop", None)
-        # JiveLite decides whether a mute press mutes or unmutes from the sign of the volume it
-        # holds: it reads the volume from the status each time its volume popup opens, and treats
-        # 0 or more as "not muted". LMS reports a muted player's volume as negative, but the mute
-        # here is a volume of 0, so after the popup closed the next press was taken for another
-        # mute (and showed the muted popup while the player was being unmuted). The volume the
-        # player returns to, negated, tells the client it is muted.
-        if muted_level := self._muted_level(slim_command.player_id):
-            result["mixer volume"] = muted_level
         result.update(self._device_reports.status_fields(slim_command.player_id))
         if self._has_alarm_clock(slim_command.player_id):
             # the time of the next alarm: the device keeps it and rings by itself when it is due
@@ -3056,20 +3008,6 @@ class BrowseLibraryHandler:
                 )
             )
         return result
-
-    def _muted_level(self, player_id: str | None) -> int:
-        """
-        Return a muted player's volume as a negative number, or 0 when it is not muted.
-
-        A negative volume is how LMS tells a client that the player is muted, and how JiveLite
-        tells a mute press from an unmute press (see _handle_queue_status).
-
-        :param player_id: The player to look up.
-        """
-        protocol = self.provider.get_protocol(player_id) if player_id else None
-        if protocol is None or not protocol.volume_muted:
-            return 0
-        return -int(protocol.volume_level or 0)
 
     async def _queue_status(self, slim_command: SlimCLICommand) -> dict[str, Any]:
         """

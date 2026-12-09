@@ -2348,7 +2348,7 @@ class BrowseLibraryHandler:
             return
         # a queue that is playing is stopped first: it would take the device's switch to the sound for a
         # lost stream and restart where it played, replacing the sound
-        await self.mass.players.cmd_stop(player_id)
+        await self.mass.players.cmd_stop(self._mass_player_id(player_id))
         url = sounds.sound_url(
             self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path, loop
         )
@@ -2400,7 +2400,9 @@ class BrowseLibraryHandler:
                 return f"library://{kind}/{item_id}"
         if (index := kwargs.get("playlist_index")) is None:
             return None
-        if (queue := self.mass.player_queues.get_active_queue(player_id)) is None:
+        if (
+            queue := self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
+        ) is None:
             return None
         try:
             items = self.mass.player_queues.items(queue.queue_id, limit=1, offset=int(index))

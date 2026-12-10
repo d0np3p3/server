@@ -809,6 +809,14 @@ def test_rows_with_their_own_actions_get_preset_actions_with_their_item() -> Non
     }
 
 
+def test_an_offline_row_cannot_be_saved_as_a_preset() -> None:
+    """A held preset button on an "(offline)" row does nothing, also with playable base actions."""
+    base = {"play": {"cmd": ["playlistcontrol"], "params": {"cmd": "load"}}}
+    row = {"text": "(offline) X", "unavailable": 1, "actions": {}}
+    page = bl.with_preset_actions({"base": {"actions": base}, "item_loop": [row]})
+    assert page["item_loop"][0]["actions"]["set-preset-3"] == bl._no_op()
+
+
 def test_a_menu_of_categories_gets_no_preset_actions() -> None:
     """Only rows that play an item can be saved as a preset."""
     page = bl._search_category_menu("x")
@@ -900,7 +908,8 @@ async def test_the_presets_aioslimproto_pushes_are_in_the_presets_node() -> None
         # as Lyrion: the track and the ones after it in its album, playlist or podcast
         ("play_all", {"album_id": "4"}, "load", "playallParams"),
         ("play_all", {"playlist_id": "7"}, "load", "playallParams"),
-        ("play_all", {"podcast_id": "3"}, "load", "playallParams"),
+        # an episode plays on its own: the podcast lists the newest first
+        ("play_all", {"podcast_id": "3"}, "load", "commonParams"),
         # search results and all tracks: there is no list after the track, so only it plays
         ("play_all", {"search": "x"}, "load", "commonParams"),
         ("play_all", {}, "load", "commonParams"),

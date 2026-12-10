@@ -184,3 +184,10 @@ async def test_a_reply_larger_than_the_limit_is_refused() -> None:
     with pytest.raises(aiohttp.ClientPayloadError):
         await sounds.read_limited(cast("Any", _Reply(b"x" * 100)), 50)
     assert await sounds.read_limited(cast("Any", _Reply(b"x" * 50)), 50) == b"x" * 50
+
+
+async def test_a_file_that_is_only_a_tag_is_not_served(tmp_path: Path) -> None:
+    """Nothing is left to loop once the tag is taken off, so the stream is refused."""
+    only_tag = b"ID3\x04\x00\x00\x00\x00\x00\x10" + b"\x00" * 16
+    status, _body = await _serve(tmp_path, "natural/river.mp3", content=only_tag)
+    assert status == 502

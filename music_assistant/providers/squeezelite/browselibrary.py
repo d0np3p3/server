@@ -67,6 +67,7 @@ from . import (
 )  # HA-EXTRAS
 from .constants import (
     CONF_TRACK_SELECT,
+    DEVICE_PRESET_LIMIT,
     TRACK_SELECT_ADD,
     TRACK_SELECT_KWARG,
     TRACK_SELECT_PLAY,
@@ -229,7 +230,11 @@ def with_preset_actions(page: Any) -> Any:
     for item in page.get("item_loop") or []:
         actions = item.get("actions")
         common = item.get("commonParams")
-        if actions and common and _is_playable(actions):
+        if item.get("unavailable") and actions is not None:
+            # an "(offline)" row would otherwise take the list's base actions and be saved anyway
+            for name, _key in PRESET_ACTIONS:
+                actions[name] = _no_op()
+        elif actions and common and _is_playable(actions):
             for name, key in PRESET_ACTIONS:
                 actions[name] = {
                     "player": 0,
@@ -413,13 +418,14 @@ def tracks_base_actions(
     play_one = {**add_one, "nextWindow": "nowPlaying", "params": {**ctx, "cmd": "load"}}
     # A tap follows the player's setting (CONF_TRACK_SELECT); a list of search results or of all
     # tracks has nothing after the track to play, and the album is always played from the track
-    # when tapping adds.
+    # when tapping adds. An episode plays on its own: a podcast lists the newest first, and its
+    # whole list would be queued.
     select = kwargs.get(TRACK_SELECT_KWARG, TRACK_SELECT_PLAY_ALL)
     if select == TRACK_SELECT_PLAY:
         go_action = play_one
     elif select == TRACK_SELECT_ADD:
         go_action = play_from_here if has_album_context else add_one
-    elif has_album_context or "playlist_id" in ctx or "podcast_id" in ctx:
+    elif has_album_context or "playlist_id" in ctx:
         go_action = play_from_here
     else:
         go_action = play_one
@@ -2347,8 +2353,13 @@ class BrowseLibraryHandler:
         if (client := self._slimproto.get_player(player_id)) is None:
             return
         # a queue that is playing is stopped first: it would take the device's switch to the sound for a
-        # lost stream and restart where it played, replacing the sound
-        await self.mass.players.cmd_stop(self._mass_player_id(player_id))
+        # lost stream and restart where it played, replacing the sound. A device that plays the queue
+        # of another player's group leaves that group instead, so the others play on.
+        mass_player_id = self._mass_player_id(player_id)
+        control = self._control_queue(player_id)
+        if control is not None and control[0] != mass_player_id:
+            await self.mass.players.cmd_ungroup(mass_player_id)
+        await self.mass.players.cmd_stop(mass_player_id)
         url = sounds.sound_url(
             self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path, loop
         )
@@ -2372,7 +2383,8 @@ class BrowseLibraryHandler:
             slot = 10
         protocol = self.mass.players.get_protocol(player_id)
         set_preset = getattr(protocol, "set_preset", None)
-        if set_preset is None or not 1 <= slot <= getattr(protocol, "preset_count", 0):
+        slots = min(getattr(protocol, "preset_count", 0), DEVICE_PRESET_LIMIT)
+        if set_preset is None or not 1 <= slot <= slots:
             return
         if (uri := self._preset_uri(player_id, kwargs)) is None:
             logger.debug("set_preset: no item to save in %s", kwargs)
@@ -2672,6 +2684,12 @@ class BrowseLibraryHandler:
 
         :param player_id: The device whose alarm was dismissed.
         """
+        if self._plays_sound(player_id):
+            # a sound of Sounds & Effects loops until it is stopped, so it stops with the alarm
+            if client := self._slimproto.get_player(player_id):
+                await client.stop()
+            await self._alarm_sound_stop(player_id)
+            return
         # forgetting the volume from before the alarm is all: nothing is stopped or put back
         self._alarm_volume_before.pop(player_id, None)
 
@@ -3158,6 +3176,16 @@ class BrowseLibraryHandler:
             # for example an item without a duration, which cannot be seeked
             logger.warning("Seek to %ss was refused by Music Assistant: %s", target, err)
 
+    def _plays_sound(self, player_id: str | None) -> bool:
+        """
+        Return whether a device plays a sound of Sounds & Effects.
+
+        :param player_id: The device.
+        """
+        client = self._slimproto.get_player(player_id) if player_id else None
+        media = client.current_media if client else None
+        return media is not None and sounds.is_sound_url(media.url)
+
     def _mass_player_id(self, player_id: str) -> str:
         """
         Return the id of the Music Assistant player a device belongs to, for its queue and commands.
@@ -3363,6 +3391,9 @@ class BrowseLibraryHandler:
         if "playlist_timestamp" in result:
             result["playlist_timestamp"] = float(result["playlist_timestamp"])
 
+        if self._plays_sound(player_id):
+            # a sound of Sounds & Effects plays outside the queue: Now Playing shows it, not the queue
+            return result
         queue = self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
         if queue is None:
             # No active queue: the built-in's own result stands untouched.

@@ -274,6 +274,15 @@ async def read_limited(reply: aiohttp.ClientResponse, limit: int) -> bytes:
     return bytes(content)
 
 
+def is_sound_url(url: str) -> bool:
+    """
+    Return whether a url is that of a sound of Sounds & Effects.
+
+    :param url: The url a device plays.
+    """
+    return AUDIO_PATH in url
+
+
 def loopable(content: bytes) -> bytes:
     """
     Return an MP3 file without its tags, so that it can be played over and over as one stream.
@@ -303,6 +312,10 @@ def routes(
         except (aiohttp.ClientError, TimeoutError, OSError) as err:
             LOGGER.warning("Could not get the sound %s: %s", path, err)
             raise web.HTTPBadGateway from err
+        if not content:
+            # nothing left to play once the tags are taken off: the loop below would never wait
+            LOGGER.warning("The sound %s holds no audio", path)
+            raise web.HTTPBadGateway
         response = web.StreamResponse(
             headers={
                 "Content-Type": "audio/mpeg",

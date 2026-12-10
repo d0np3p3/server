@@ -481,9 +481,12 @@ def _sounding_handler(preset: str | None, volume: int = 30) -> Any:
         cmd_power=AsyncMock(),
         cmd_volume_set=AsyncMock(),
         cmd_stop=AsyncMock(),
+        cmd_ungroup=AsyncMock(),
         get_player_id_of_protocol=lambda _id: None,
     )
-    handler.mass.player_queues = SimpleNamespace(play_media=AsyncMock())
+    handler.mass.player_queues = SimpleNamespace(
+        play_media=AsyncMock(), get_active_queue=lambda _id: None
+    )
     handler._alarm_volume_before = {}
     return handler
 
@@ -716,3 +719,27 @@ async def test_the_sound_screen_of_an_alarm_is_answered() -> None:
     assert first["item_loop"][0]["radio"] == 1
     natural = await radio(_command("jiveupdatealarm", id="a1", sound=1, category="natural"))
     assert "River" in [row["text"] for row in natural["item_loop"]]
+
+
+async def test_a_dismissed_alarm_stops_its_looping_sound() -> None:
+    """Keep what plays does not keep a sound of Sounds & Effects, which would loop on and on."""
+    handler = _ringing_handler("loop://natural/river.mp3")
+    await bl.BrowseLibraryHandler._alarm_sound_start(handler, "p1")
+    client = handler.provider.slimproto.get_player("p1")
+    client.current_media = SimpleNamespace(url=client.play_url.await_args.args[0])
+    client.stop = AsyncMock()
+    await bl.BrowseLibraryHandler._alarm_sound_keep(handler, "p1")
+    client.stop.assert_awaited_once()
+    assert "p1" not in handler._alarm_volume_before
+
+
+async def test_a_dismissed_alarm_keeps_a_preset_playing() -> None:
+    """Music of a preset plays on after Dismiss, as on Lyrion."""
+    handler = _sounding_handler("library://radio/7")
+    handler.provider.slimproto = SimpleNamespace(
+        get_player=lambda _id: SimpleNamespace(current_media=None)
+    )
+    handler._alarm_volume_before = {"p1": 30}
+    await bl.BrowseLibraryHandler._alarm_sound_keep(handler, "p1")
+    handler.mass.players.cmd_stop.assert_not_awaited()
+    assert "p1" not in handler._alarm_volume_before

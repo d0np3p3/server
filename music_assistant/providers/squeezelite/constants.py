@@ -22,6 +22,8 @@ CACHE_CATEGORY_PREV_STATE = 1
 
 # a Squeezebox Radio and a Boom have six preset buttons; every other player gets ten presets
 SIX_PRESET_MODELS = frozenset({"baby", "boom"})
+# aioslimproto hands a device at most nine presets, so a held 0 key (preset 10) cannot be saved
+DEVICE_PRESET_LIMIT = 9
 
 DEFAULT_PLAYER_VOLUME = 20
 DEFAULT_VISUALIZATION = SlimVisualisationType.NONE

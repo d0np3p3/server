@@ -1116,12 +1116,21 @@ async def test_a_preset_the_device_has_no_button_for_is_not_saved(key: int) -> N
     handler.mass.players.get_protocol.return_value.set_preset.assert_not_awaited()
 
 
-async def test_key_0_saves_the_tenth_preset_where_there_is_one() -> None:
-    """On a player with ten presets the 0 button is the tenth, as on LMS."""
+async def test_key_0_saves_nothing_as_the_device_gets_nine_presets_at_most() -> None:
+    """The 0 button would be the tenth preset, which aioslimproto never hands to the device."""
     handler = _preset_handler(preset_count=10)
+    handler.cli.push_show_briefly = MagicMock()
     await handler._dispatch(_cmd("jivefavorites", "set_preset", key=0, uri="library://radio/7"))
+    handler.mass.players.get_protocol.return_value.set_preset.assert_not_awaited()
+    handler.cli.push_show_briefly.assert_not_called()
+
+
+async def test_key_9_saves_the_ninth_preset() -> None:
+    """The last preset a device gets is saved on a player with ten presets."""
+    handler = _preset_handler(preset_count=10)
+    await handler._dispatch(_cmd("jivefavorites", "set_preset", key=9, uri="library://radio/7"))
     player = handler.mass.players.get_protocol.return_value
-    player.set_preset.assert_awaited_once_with(10, "library://radio/7")
+    player.set_preset.assert_awaited_once_with(9, "library://radio/7")
 
 
 async def test_a_held_preset_button_without_an_item_saves_nothing() -> None:
@@ -1141,7 +1150,9 @@ async def test_a_preset_that_is_not_set_is_reported_as_undefined() -> None:
     }
     handler = _status_handler(_queue(items=3, current_index=0), built_in)
     presets = [SimpleNamespace(uri=""), SimpleNamespace(uri="library://radio/7")]
-    handler.provider.slimproto.get_player = lambda _id: SimpleNamespace(presets=presets)
+    handler.provider.slimproto.get_player = lambda _id: SimpleNamespace(
+        presets=presets, current_media=None
+    )
     result = await handler._handle_queue_status(_status_cmd("-", 1, menu="menu"))
     assert result["preset_loop"] == [0, 1, 0]
     assert result["preset_data"] == [{}, {"URL": "1"}, {}]
@@ -1157,6 +1168,8 @@ def _sounds_handler() -> Any:
     )
     handler.cli.cli_port_json = 9000
     handler.mass.players.cmd_stop = AsyncMock()
+    handler.mass.players.cmd_ungroup = AsyncMock()
+    handler.mass.player_queues.get_active_queue.return_value = SimpleNamespace(queue_id=PLAYER)
     return handler
 
 
@@ -1180,6 +1193,28 @@ async def test_choosing_a_sound_plays_it_on_the_device() -> None:
     assert client.play_url.await_args.kwargs["metadata"] == {"title": "River"}
     # a playing queue is stopped first, or it would restart for a lost stream and replace the sound
     handler.mass.players.cmd_stop.assert_awaited_once_with(PLAYER)
+
+
+async def test_a_sound_on_a_device_in_a_group_leaves_the_group_and_the_others_play_on() -> None:
+    """Only the device plays the sound: it leaves the group instead of stopping the group's queue."""
+    handler = _sounds_handler()
+    handler.mass.player_queues.get_active_queue.return_value = SimpleNamespace(queue_id="leader")
+    await handler._dispatch(_cmd("masounds", "play", path="natural/river.mp3"))
+    handler.mass.players.cmd_ungroup.assert_awaited_once_with(PLAYER)
+    handler.mass.players.cmd_stop.assert_awaited_once_with(PLAYER)
+
+
+async def test_now_playing_shows_the_sound_and_not_the_queue() -> None:
+    """While a sound plays outside the queue, the status is the built-in's, about the sound."""
+    built_in = {"player_name": "Kitchen", "playlist_tracks": 1}
+    handler = _status_handler(_queue(items=3, current_index=0), built_in)
+    sound = SimpleNamespace(url="http://192.168.0.5:9000/plugins/sounds/audio/natural/river.mp3")
+    handler.provider.slimproto.get_player = lambda _id: SimpleNamespace(
+        presets=[], current_media=sound
+    )
+    result = await handler._handle_queue_status(_status_cmd("-", 1, menu="menu"))
+    assert result["playlist_tracks"] == 1
+    assert "item_loop" not in result
 
 
 async def test_a_preview_plays_the_sound_once() -> None:

@@ -264,7 +264,7 @@ class SqueezelitePlayer(PlayerProtocol):
                 category="presets",
                 required=False,
             )
-            for index in range(1, self.preset_count + 1)
+            for index in range(1, self._preset_setting_count() + 1)
         ]
         return [
             *base_entries,
@@ -665,6 +665,17 @@ class SqueezelitePlayer(PlayerProtocol):
     def _plays_for_bridge(self) -> bool:
         """Return whether the stream on the player is that of its Sendspin bridge."""
         return (bridge := self.sendspin_bridge) is not None and bridge.owns_stream
+
+    def _preset_setting_count(self) -> int:
+        """Return how many presets the settings show: those of the device, and any set above them."""
+        # a Radio or Boom had ten presets before it got six: one still set above the six stays in
+        # the settings, so that it can be cleared
+        set_slots = [
+            index
+            for index in range(self.preset_count + 1, 11)
+            if self.mass.config.get_protocol_value(self.protocol_id, f"preset_{index}")
+        ]
+        return max([self.preset_count, *set_slots])
 
     async def _set_preset_items(self) -> None:
         """Set the presets for a player."""

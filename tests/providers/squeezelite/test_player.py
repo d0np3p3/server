@@ -1383,9 +1383,32 @@ async def test_a_radio_or_boom_gets_six_presets(
     mass.music.playlists.iter_library_items = _no_library_items
     mass.music.radio.iter_library_items = _no_library_items
     mass.webserver.auth.list_users = AsyncMock(return_value=[])
+    mass.config.get_protocol_value.return_value = None
     entries = await player.get_config_entries()
     assert [e.key for e in entries if e.key.startswith("preset_")] == [
         f"preset_{index}" for index in range(1, count + 1)
+    ]
+
+
+async def test_a_radio_keeps_a_preset_set_above_six_in_its_settings() -> None:
+    """A preset set when the Radio had ten stays in the settings, so that it can be cleared."""
+    player, mass = _player_with_mocked_mass()
+    player.client = SimpleNamespace(
+        presets=[], device_type="squeezeplay", _capabilities={"Model": "baby"}
+    )
+
+    async def _no_library_items(*_args: object, **_kwargs: object) -> AsyncIterator[object]:
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    mass.music.playlists.iter_library_items = _no_library_items
+    mass.music.radio.iter_library_items = _no_library_items
+    mass.webserver.auth.list_users = AsyncMock(return_value=[])
+    stored = {"preset_8": "library://radio/7"}
+    mass.config.get_protocol_value.side_effect = lambda _pid, key, *_a, **_k: stored.get(key)
+    entries = await player.get_config_entries()
+    assert [e.key for e in entries if e.key.startswith("preset_")] == [
+        f"preset_{index}" for index in range(1, 9)
     ]
 
 

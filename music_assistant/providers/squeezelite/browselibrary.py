@@ -63,6 +63,7 @@ from . import (
     browseuser,
     devicestatus,
     haextras,
+    sleeptimer,
     sounds,
 )  # HA-EXTRAS
 from .constants import (
@@ -1690,6 +1691,12 @@ class BrowseLibraryHandler:
         self.mass = provider.mass
         self._alarm_volume_before: dict[str, int] = {}
         self._device_reports = devicestatus.DeviceReports()
+        self._sleep_timers = sleeptimer.SleepTimers(
+            self._sleep_volume_of,
+            self._sleep_set_volume,
+            self._sleep_turn_off,
+            self._push_queue_update,
+        )
         self._alarm_ringer = alarmring.AlarmRinger(
             self.mass,
             self._alarm_player_ids,
@@ -1716,6 +1723,10 @@ class BrowseLibraryHandler:
         """Stop following the alarms of the devices."""
         await self._alarm_ringer.stop()
 
+    async def stop_sleep_timers(self) -> None:
+        """Cancel the sleep timers of the devices."""
+        await self._sleep_timers.stop()
+
     @property
     def _slimproto(self) -> SlimServer:
         """Return the provider's SlimServer, which exists once the provider has loaded."""
@@ -1739,8 +1750,9 @@ class BrowseLibraryHandler:
             menu["item_loop"] += haextras_items  # HA-EXTRAS
             menu["count"] += len(haextras_items)  # HA-EXTRAS
             browse_user_items = await browseuser.menu_items(self.mass, slim_command.player_id)
-            menu["item_loop"] += browse_user_items
-            menu["count"] += len(browse_user_items)
+            # the Sleep entry of the Settings menu, as on Lyrion
+            menu["item_loop"] += [*browse_user_items, dict(sleeptimer.MENU_ITEM)]
+            menu["count"] += len(browse_user_items) + 1
             if self._has_alarm_clock(slim_command.player_id):
                 # a device with the AlarmSnooze applet gets the real alarm menus, not the "not supported" line
                 menu["item_loop"] = [
@@ -1818,6 +1830,10 @@ class BrowseLibraryHandler:
             "stop": self._handle_stop,
             "mode": self._handle_mode,
             "time": self._handle_time,
+            "sleep": self._handle_sleep,
+            "sleepsettings": self._handle_sleep_settings,
+            "display": self._handle_display,
+            "show": self._handle_display,
         }
         if (handler := handlers.get(command)) is not None:
             return await handler(slim_command)
@@ -2181,6 +2197,88 @@ class BrowseLibraryHandler:
         )
         metadata = cast("Any", {"title": sounds.TITLES[path]})
         await client.play_url(url, mime_type="audio/mpeg", metadata=metadata)
+
+    async def _handle_sleep(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Set, cancel or report the sleep timer of a device, as Lyrion's sleep command does.
+
+        :param slim_command: The command: the seconds (0 cancels, ? asks for the time left) as its
+            argument or as seconds, and optionally a sound of Sounds & Effects to fall asleep to.
+        """
+        player_id = slim_command.player_id
+        if not player_id or self._slimproto.get_player(player_id) is None:
+            raise NotImplementedError
+        value = slim_command.args[0] if slim_command.args else slim_command.kwargs.get("seconds")
+        if value is None or str(value) == "?":
+            return {"_sleep": self._sleep_timers.remaining(player_id)}
+        try:
+            seconds = int(float(value))
+        except ValueError as err:
+            raise NotImplementedError from err
+        sound = slim_command.kwargs.get("sound")
+        if seconds > 0 and sound is not None and str(sound) in sounds.TITLES:
+            await self._play_sound(player_id, str(sound))
+        await self._sleep_timers.set(player_id, seconds)
+        self._slimproto.cli.push_show_briefly(
+            player_id,
+            text=["Sleep", f"In {round(seconds / 60)} minutes" if seconds else "Cancelled"],
+            duration_ms=2000,
+        )
+        return {}
+
+    async def _handle_sleep_settings(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Answer the Sleep menu of a device.
+
+        :param slim_command: The command the device sent.
+        """
+        player_id = slim_command.player_id
+        if not player_id:
+            raise NotImplementedError
+        return sleeptimer.menu(self._sleep_timers.remaining(player_id))
+
+    async def _handle_display(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Show a message on a device, as Lyrion's display and show commands do (Home Assistant sends them).
+
+        :param slim_command: display <line1> <line2> <seconds>, or show with line1, line2 and duration.
+        """
+        player_id = slim_command.player_id
+        args = [str(arg) for arg in slim_command.args]
+        kwargs = slim_command.kwargs
+        if not player_id or args[:1] == ["?"]:
+            raise NotImplementedError
+        duration: Any
+        if slim_command.command == "display":
+            lines = args[:2]
+            duration = args[2] if len(args) > 2 else None
+        else:
+            lines = [str(kwargs[key]) for key in ("line1", "line2") if key in kwargs]
+            duration = kwargs.get("duration")
+        try:
+            seconds = float(duration) if duration is not None else 3.0
+        except ValueError:
+            seconds = 3.0
+        self._slimproto.cli.push_show_briefly(
+            player_id, text=[line for line in lines if line], duration_ms=int(seconds * 1000)
+        )
+        return {}
+
+    def _sleep_volume_of(self, player_id: str) -> int | None:
+        """Return the volume of a device for its sleep timer, None when it is not known."""
+        player = self.mass.players.get_player(self._mass_player_id(player_id))
+        return int(player.volume_level) if player and player.volume_level is not None else None
+
+    async def _sleep_set_volume(self, player_id: str, volume: int) -> None:
+        """Set the volume of a device as its sleep timer fades it out."""
+        await self.mass.players.cmd_volume_set(self._mass_player_id(player_id), volume)
+
+    async def _sleep_turn_off(self, player_id: str) -> None:
+        """Stop what a device plays, a sound of Sounds & Effects too, and switch it off."""
+        if self._plays_sound(player_id) and (client := self._slimproto.get_player(player_id)):
+            await client.stop()
+        await self.mass.players.cmd_stop(self._mass_player_id(player_id))
+        await self.mass.players.cmd_power(self._mass_player_id(player_id), False)
 
     async def _handle_set_preset(self, slim_command: SlimCLICommand) -> None:
         """
@@ -3140,6 +3238,8 @@ class BrowseLibraryHandler:
             result.pop("item_loop", None)
         self._mark_empty_presets(slim_command.player_id, result)
         result.update(self._device_reports.status_fields(slim_command.player_id))
+        if slim_command.player_id:
+            result.update(self._sleep_timers.status_fields(slim_command.player_id))
         if self._has_alarm_clock(slim_command.player_id):
             # the time of the next alarm: the device keeps it and rings by itself when it is due
             result.update(

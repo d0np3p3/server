@@ -204,7 +204,9 @@ async def test_the_cli_reports_the_name_and_position_music_assistant_shows() -> 
     provider = SqueezelitePlayerProvider.__new__(SqueezelitePlayerProvider)
     provider.slimproto = MagicMock(start=AsyncMock())
     provider.mass = MagicMock()
-    provider.browse_handler = MagicMock(stop_alarm_ringer=AsyncMock())
+    provider.browse_handler = MagicMock(
+        stop_alarm_ringer=AsyncMock(), stop_sleep_timers=AsyncMock()
+    )
 
     with patch.object(PlayerProvider, "loaded_in_mass", new=AsyncMock()):
         await provider.loaded_in_mass()
@@ -417,7 +419,9 @@ async def test_the_bridge_stream_route_follows_the_provider() -> None:
     provider.slimproto = MagicMock(start=AsyncMock(), stop=AsyncMock())
     provider.mass = MagicMock()
     provider.bridge_manager = bridge_manager = MagicMock(close=AsyncMock())
-    provider.browse_handler = MagicMock(stop_alarm_ringer=AsyncMock())
+    provider.browse_handler = MagicMock(
+        stop_alarm_ringer=AsyncMock(), stop_sleep_timers=AsyncMock()
+    )
 
     with patch.object(PlayerProvider, "loaded_in_mass", new=AsyncMock()):
         await provider.loaded_in_mass()
@@ -442,7 +446,9 @@ async def test_the_provider_follows_queue_changes_while_loaded() -> None:
     provider.slimproto = MagicMock(start=AsyncMock(), stop=AsyncMock())
     provider.mass = MagicMock()
     provider.bridge_manager = MagicMock(close=AsyncMock())
-    provider.browse_handler = MagicMock(stop_alarm_ringer=AsyncMock())
+    provider.browse_handler = MagicMock(
+        stop_alarm_ringer=AsyncMock(), stop_sleep_timers=AsyncMock()
+    )
 
     with patch.object(PlayerProvider, "loaded_in_mass", new=AsyncMock()):
         await provider.loaded_in_mass()

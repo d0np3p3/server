@@ -13,6 +13,7 @@ from music_assistant_models.errors import MediaNotFoundError, MusicAssistantErro
 
 from music_assistant.providers.squeezelite import browselibrary as bl
 from music_assistant.providers.squeezelite.devicestatus import DeviceReports
+from music_assistant.providers.squeezelite.sleeptimer import SleepTimers
 
 PLAYER = "p1"
 
@@ -48,6 +49,7 @@ def _handler(
     """Return a handler whose Music Assistant and CLI are mocks."""
     handler: Any = bl.BrowseLibraryHandler.__new__(bl.BrowseLibraryHandler)
     handler._device_reports = DeviceReports()
+    handler._sleep_timers = SleepTimers(lambda _id: None, AsyncMock(), AsyncMock(), AsyncMock())
     mass = MagicMock()
     mass.player_queues.get.return_value = (
         SimpleNamespace(state=state, items=items, current_index=None, is_dynamic=dynamic)

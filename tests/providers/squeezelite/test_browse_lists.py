@@ -577,10 +577,11 @@ async def test_the_menu_command_adds_the_ha_extras_entry_but_no_presets(
     ids = [item["id"] for item in menu["item_loop"]]
     assert ids[0] == "appletNowPlaying"
     assert "preset1" not in ids
-    assert ids[-3:] == [
+    assert ids[-4:] == [
         "haextras",
         "settingsBrowseUser",
         "settingsBrowseUserHelp",
+        "settingsSleep",
     ]
     assert menu["count"] == len(ids)
 

@@ -207,6 +207,7 @@ class SqueezelitePlayerProvider(PlayerProvider):
         # Ensure complete cleanup
         if (browse_handler := getattr(self, "browse_handler", None)) is not None:
             await browse_handler.stop_alarm_ringer()
+            await browse_handler.stop_sleep_timers()
         await self._cleanup_server()
         self.mass.streams.unregister_dynamic_route(BRIDGE_STREAM_PATH)
         self.mass.streams.unregister_dynamic_route("/jsonrpc.js")

@@ -565,10 +565,10 @@ def _command(command: str, *args: Any, **kwargs: Any) -> SimpleNamespace:
     return SimpleNamespace(command=command, player_id="p1", args=list(args), kwargs=kwargs)
 
 
-async def test_the_menu_command_adds_the_presets_and_the_ha_extras_entry(
+async def test_the_menu_command_adds_the_ha_extras_entry_but_no_presets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The home menu is ours, then the player's presets, then HA Extras when it is on."""
+    """The home menu is ours, then HA Extras when it is on; the presets are not listed, as on LMS."""
     monkeypatch.setattr(
         haextras, "menu_items", AsyncMock(return_value=[{"id": "haextras", "text": "HA"}])
     )
@@ -576,15 +576,13 @@ async def test_the_menu_command_adds_the_presets_and_the_ha_extras_entry(
     menu = await handler(_command("menu", 0, 100))
     ids = [item["id"] for item in menu["item_loop"]]
     assert ids[0] == "appletNowPlaying"
-    assert ids[-5:] == [
-        "myMusicPresets",
-        "preset1",
+    assert "preset1" not in ids
+    assert ids[-3:] == [
         "haextras",
         "settingsBrowseUser",
         "settingsBrowseUserHelp",
     ]
     assert menu["count"] == len(ids)
-    handler.provider.slimproto.cli._handle_menu.assert_awaited_once_with("p1")
 
 
 async def test_the_menu_command_for_an_unknown_player_is_the_built_ins() -> None:
@@ -765,67 +763,12 @@ async def test_browselibrary_answers_carry_the_preset_actions(
     assert "set-preset-1" in page["base"]["actions"]
 
 
-async def test_a_preset_that_is_not_set_has_no_menu_entry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An empty preset only keeps the place of the ones after it."""
-    monkeypatch.setattr(haextras, "menu_items", AsyncMock(return_value=[]))
-    handler = _dispatch_handler()
-    handler.provider.slimproto.cli._handle_menu = AsyncMock(
-        return_value={
-            "item_loop": [{"id": "preset_1", "text": ""}, {"id": "preset_2", "text": "Radio"}]
-        }
-    )
-    menu = await handler(_command("menu", 0, 100))
-    ids = [item["id"] for item in menu["item_loop"]]
-    assert "preset_1" not in ids
-    assert "preset_2" in ids
-    assert menu["count"] == len(ids)
-
-
-def test_the_presets_are_a_node_at_the_end_of_my_music() -> None:
-    """Not the first entries of My Music, as aioslimproto's weight 35 would put them."""
-    rows = bl.presets_node([{"id": "preset_1", "text": "Radio", "node": "myMusic", "weight": 35}])
-    node, preset = rows
-    assert node["id"] == "myMusicPresets"
-    assert node["node"] == "myMusic"
-    assert node["isANode"] == 1
-    weights = [i["weight"] for i in bl.get_menu()["item_loop"] if i.get("node") == "myMusic"]
-    assert node["weight"] > max(weights)
-    assert preset["node"] == "myMusicPresets"
-    assert preset["text"] == "Radio"
-
-
-def test_without_presets_there_is_no_presets_node() -> None:
-    """An empty node is not shown."""
-    assert bl.presets_node([]) == []
-    assert bl.presets_node([{"id": "preset_1", "text": ""}]) == []
-
-
 def test_sounds_and_effects_is_an_app_as_on_lyrion() -> None:
     """The device lists an app under My Apps, as it does Lyrion's Sounds & Effects plugin."""
     sounds_item = next(i for i in bl.get_menu()["item_loop"] if i["id"] == "sounds")
     assert sounds_item["isApp"] == 1
     assert sounds_item["node"] == "home"
     assert sounds_item["actions"]["go"]["cmd"] == ["masounds", "items"]
-
-
-async def test_the_presets_aioslimproto_pushes_are_in_the_presets_node() -> None:
-    """Aioslimproto pushes its preset menu when the presets change; it must not put them first again."""
-    raw = {"item_loop": [{"id": "preset_1", "text": "Radio", "node": "myMusic", "weight": 35}]}
-    cli = SimpleNamespace(_handle_menu=AsyncMock(return_value=raw))
-    bl.group_presets(cli)
-    menu = await cli._handle_menu("p1")
-    assert [(row["id"], row["node"]) for row in menu["item_loop"]] == [
-        ("myMusicPresets", "myMusic"),
-        ("preset_1", "myMusicPresets"),
-    ]
-    assert menu["count"] == 2
-    # the home menu takes these rows again: still one Presets node
-    assert [row["id"] for row in bl.presets_node(menu["item_loop"])] == [
-        "myMusicPresets",
-        "preset_1",
-    ]
 
 
 @pytest.mark.parametrize(
@@ -901,6 +844,15 @@ async def test_the_rows_of_a_playlist_carry_their_position_for_playing_from_ther
         {"play_index": 0},
         {"play_index": 1},
     ]
+
+
+async def test_the_presets_are_kept_off_the_device_menus() -> None:
+    """As on LMS: the buttons play and save them, also after aioslimproto pushes a change."""
+    raw = {"item_loop": [{"id": "preset_1", "text": "Radio", "node": "myMusic", "weight": 35}]}
+    cli = SimpleNamespace(_handle_menu=AsyncMock(return_value=raw))
+    bl.hide_presets(cli)
+    menu = await cli._handle_menu("p1")
+    assert menu == {"item_loop": [], "offset": 0, "count": 0}
 
 
 async def test_holding_a_station_offers_only_play_now_and_play_next() -> None:

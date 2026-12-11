@@ -21,8 +21,8 @@ from music_assistant.models.player_provider import PlayerProvider
 from . import applets, haextras, sounds  # HA-EXTRAS
 from .browselibrary import (
     BrowseLibraryHandler,
-    group_presets,
     handle_root_redirect,
+    hide_presets,
     make_icon_routes,
 )
 from .constants import (
@@ -152,7 +152,7 @@ class SqueezelitePlayerProvider(PlayerProvider):
         assert self.slimproto is not None  # for type checker
         self.slimproto.cli.display_name_lookup = self._lookup_display_name
         self.slimproto.cli.elapsed_lookup = self._lookup_elapsed
-        group_presets(self.slimproto.cli)
+        hide_presets(self.slimproto.cli)
         # subscribe before starting the socket server: aioslimproto does not buffer
         # events, so a client connecting before we subscribe would be missed entirely
         self.slimproto.subscribe(self._handle_slimproto_event)

@@ -2,8 +2,8 @@
 JiveLite command handler for browsing and queueing Music Assistant's library.
 
 Commands handled (anything else raises NotImplementedError, so aioslimproto's built-ins take over):
-  - menu: the home menu, a Now Playing shortcut and a "My Music" node (the player's presets, then
-    Favorites, Artists, Albums, Tracks, Playlists, Audiobooks, Podcasts, Radio, Search).
+  - menu: the home menu, a Now Playing shortcut and a "My Music" node (Favorites,
+    Artists, Albums, Tracks, Playlists, Audiobooks, Podcasts, Radio, Search).
   - browselibrary: the listings behind each node, plus search and favorites (favorite_only is
     threaded through the same listings).
   - playlistcontrol: play, add, play next and the "replace queue" variants for a track, a
@@ -1403,8 +1403,7 @@ def _favorites_category_menu(*, anonymous: bool = False, hint_only: bool = False
     :param hint_only: Leave out the type entries, which are all empty (only used with anonymous).
     """
     # Like _search_category_menu, with favorite_only threaded through instead of search. Category
-    # rows reuse the My Music tile icons. The player's presets are not listed here: they are items
-    # of My Music.
+    # rows reuse the My Music tile icons. The player's presets are not listed (see hide_presets).
     categories = [
         ("All Favorites", "favorites_all", "favorites"),
         ("Artists", "artists", "AllArtists"),
@@ -1558,10 +1557,9 @@ MY_MUSIC_NODE = [
         },
     },
     {
-        # Weights run from 40 to 80: after the presets (aioslimproto's own items, weight 35) and
-        # before JiveLite's own Switch Library entry (about 100). The icon is the plain unsized
-        # name: _resolve_static_icon_path strips the requested size suffix and looks for
-        # favorites_225x225_m.png, then favorites.png, in static/.
+        # Weights run from 40 to 80: before JiveLite's own Switch Library entry (about 100). The
+        # icon is the plain unsized name: _resolve_static_icon_path strips the requested size
+        # suffix and looks for favorites_225x225_m.png, then favorites.png, in static/.
         "node": "myMusic",
         "id": "myMusicFavorites",
         "text": "Favorites",
@@ -1589,48 +1587,19 @@ MY_MUSIC_NODE = [
 ]
 
 
-# The node the presets are listed in: last in My Music, where Lyrion lists no presets at all
-PRESETS_NODE = {
-    "node": "myMusic",
-    "id": "myMusicPresets",
-    "text": "Presets",
-    "icon": _menu_icon("icon_favorites_remote"),
-    "isANode": 1,
-    "weight": 95,
-}
-
-
-def presets_node(preset_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def hide_presets(cli: Any) -> None:
     """
-    Return the player's presets as the menu items of their own node in My Music, or nothing when none is set.
+    Keep aioslimproto's menu items of a player's presets off the device, as LMS lists no presets.
 
-    :param preset_rows: aioslimproto's menu items of the presets.
+    The preset buttons play and save them; the player settings show them.
+
+    :param cli: aioslimproto's CLI, whose _handle_menu is replaced.
     """
-    # a preset that is not set only keeps the place of the ones after it: no menu entry; rows that are
-    # already in the node are taken as they are
-    rows = [
-        {**row, "node": PRESETS_NODE["id"]}
-        for row in preset_rows
-        if row.get("text") and row.get("id") != PRESETS_NODE["id"]
-    ]
-    return [dict(PRESETS_NODE), *rows] if rows else []
 
-
-def group_presets(cli: Any) -> None:
-    """
-    Make aioslimproto's menu of a player's presets the Presets node, also where aioslimproto pushes it.
-
-    aioslimproto pushes its preset menu items to a device itself whenever the presets change (as a
-    menustatus "replace"), which would put them back first in My Music.
-
-    :param cli: aioslimproto's CLI, whose _handle_menu is wrapped.
-    """
-    builtin = cli._handle_menu
-
-    async def handle_menu(player_id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        menu = await builtin(player_id, *args, **kwargs)
-        rows = presets_node(menu.get("item_loop") or [])
-        return {**menu, "item_loop": rows, "count": len(rows)}
+    # aioslimproto's _handle_menu holds only the presets. It also pushes them to a device itself
+    # whenever they change (as a menustatus "replace"), which would put them first in My Music.
+    async def handle_menu(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"item_loop": [], "offset": 0, "count": 0}
 
     cli._handle_menu = handle_menu
 
@@ -1762,13 +1731,8 @@ class BrowseLibraryHandler:
             player = self._slimproto.get_player(slim_command.player_id)
             if player is None:
                 raise NotImplementedError  # unknown player: let the built-in handle it
+            # The presets are not listed (see hide_presets).
             menu = get_menu()
-            # The presets are aioslimproto's own menu items (node myMusic, weight 35, so they list
-            # ahead of ours).
-            presets = await self._slimproto.cli._handle_menu(slim_command.player_id)
-            preset_rows = presets_node(presets["item_loop"])
-            menu["item_loop"] = [*menu["item_loop"], *preset_rows]
-            menu["count"] += len(preset_rows)
             haextras_items = await haextras.menu_items(
                 self.mass, slim_command.player_id
             )  # HA-EXTRAS

@@ -44,11 +44,11 @@
     },
     "track_select": {
       "label": "When selecting a track",
-      "description": "What a tap on a track in a list does on the device. As Lyrion's \"Play Other Songs In Album\": play it and the tracks after it in its album, playlist or podcast (in search results and the list of all tracks, only the track), play only the track, or add it to the queue (an album still plays from the track). The Play button always plays.",
+      "description": "What a tap on a track in a list does on the device. Add it to the queue (the default; a track in an album plays the album from it), play it and the tracks after it in its album, playlist or podcast, as Lyrion's \"Play Other Songs In Album\" (in search results and the list of all tracks, only the track), or play only the track. Holding a track shows every option, and the Play button always plays. When the player was idle, the device goes to Now Playing.",
       "options": {
+        "add": "Add it to the queue",
         "play_all": "Play it and the tracks after it",
-        "play": "Play only this track",
-        "add": "Add it to the queue"
+        "play": "Play only this track"
       }
     },
     "community_firmware_recommended": {

@@ -3200,7 +3200,7 @@
   "provider.squeezelite.config_entries.port.label": "Slimproto port",
   "provider.squeezelite.config_entries.preset.description": "Assign a playable item to the player's preset. Only supported on real squeezebox hardware or jive(lite) based emulators.",
   "provider.squeezelite.config_entries.preset.label": "Preset {0}",
-  "provider.squeezelite.config_entries.track_select.description": "What a tap on a track in a list does on the device. As Lyrion's \"Play Other Songs In Album\": play it and the tracks after it in its album, playlist or podcast (in search results and the list of all tracks, only the track), play only the track, or add it to the queue (an album still plays from the track). The Play button always plays.",
+  "provider.squeezelite.config_entries.track_select.description": "What a tap on a track in a list does on the device. Add it to the queue (the default; a track in an album plays the album from it), play it and the tracks after it in its album, playlist or podcast, as Lyrion's \"Play Other Songs In Album\" (in search results and the list of all tracks, only the track), or play only the track. Holding a track shows every option, and the Play button always plays. When the player was idle, the device goes to Now Playing.",
   "provider.squeezelite.config_entries.track_select.label": "When selecting a track",
   "provider.squeezelite.config_entries.track_select.options.add": "Add it to the queue",
   "provider.squeezelite.config_entries.track_select.options.play": "Play only this track",

@@ -58,6 +58,7 @@ def _handler(
     mass.player_queues.play_index = AsyncMock()
     mass.music.tracks.get_library_item = AsyncMock(return_value=_track())
     mass.music.get_item_by_uri = AsyncMock(return_value=_station())
+    mass.players.get_player_id_of_protocol.return_value = None
     handler.mass = mass
     handler.cli = MagicMock()
     handler.protocol = SimpleNamespace(volume_muted=False, volume_level=40)
@@ -99,6 +100,17 @@ async def test_a_library_track_is_queued_by_its_uri() -> None:
     handler.mass.music.tracks.get_library_item.assert_awaited_once_with(9)
     handler.mass.player_queues.play_media.assert_awaited_once_with(
         queue_id=PLAYER, media="library://track/9", option=QueueOption.ADD
+    )
+
+
+async def test_a_device_queues_on_the_player_it_belongs_to() -> None:
+    """A device whose Music Assistant player has an id of its own plays on that player's queue."""
+    handler = _handler()
+    handler.mass.players.get_player_id_of_protocol.side_effect = {PLAYER: "media_player_1"}.get
+    await handler._playlistcontrol(_command(cmd="add", track_id=9))
+    handler.mass.player_queues.get.assert_called_once_with("media_player_1")
+    handler.mass.player_queues.play_media.assert_awaited_once_with(
+        queue_id="media_player_1", media="library://track/9", option=QueueOption.ADD
     )
 
 

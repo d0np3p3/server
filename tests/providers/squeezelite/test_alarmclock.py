@@ -335,6 +335,7 @@ def _handler(model: str | None, stored: dict[Any, Any] | None = None) -> Any:
     handler: Any = bl.BrowseLibraryHandler.__new__(bl.BrowseLibraryHandler)
     handler._device_reports = DeviceReports()
     handler.mass = _mass(stored)
+    handler.mass.players.get_player_id_of_protocol.return_value = None
     capabilities = {"Model": model} if model else {}
     player = SimpleNamespace(_capabilities=capabilities)
     cli = MagicMock()
@@ -474,6 +475,7 @@ def _sounding_handler(preset: str | None, volume: int = 30) -> Any:
         cmd_power=AsyncMock(),
         cmd_volume_set=AsyncMock(),
         cmd_stop=AsyncMock(),
+        get_player_id_of_protocol=lambda _id: None,
     )
     handler.mass.player_queues = SimpleNamespace(play_media=AsyncMock())
     handler._alarm_volume_before = {}

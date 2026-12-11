@@ -2014,7 +2014,7 @@ class BrowseLibraryHandler:
         # - "album_id" (with no track_id/uri): the whole album, from "play_index" if given.
         # - "artist_id" (with no album_id/track_id/uri): all of the artist's library tracks.
         #
-        # Everything goes to mass.player_queues.play_media(queue_id=player_id, ...). add/insert also
+        # Everything goes to mass.player_queues.play_media(queue_id=self._mass_player_id(player_id), ...). add/insert also
         # push an immediate queue-view update instead of waiting for aioslimproto's ~60s periodic
         # replay.
         # "insert" -> NEXT matches LMS's "insert" (play next without interrupting) by behavior;
@@ -2042,7 +2042,7 @@ class BrowseLibraryHandler:
         # Captured before any play_media call: ADD/NEXT/REPLACE_NEXT stage items without starting
         # playback, so a single tap on a track (always cmd "add") on an idle queue would otherwise
         # be silent.
-        queue = self.mass.player_queues.get(player_id)
+        queue = self.mass.player_queues.get(self._mass_player_id(player_id))
         was_idle = queue is None or queue.state == PlaybackState.IDLE
         old_len = int(queue.items) if queue is not None else 0  # a count, not a list
 
@@ -2055,7 +2055,9 @@ class BrowseLibraryHandler:
                 start = 0
             else:
                 return
-            await self.mass.player_queues.play_index(queue_id=player_id, index=start)
+            await self.mass.player_queues.play_index(
+                queue_id=self._mass_player_id(player_id), index=start
+            )
 
         if (
             (album_id := kwargs.get("album_id")) is not None
@@ -2127,7 +2129,7 @@ class BrowseLibraryHandler:
             # inserts it and starts it, because an add never starts a dynamic queue.
             queue_option = QueueOption.PLAY if was_idle else QueueOption.NEXT
         await self.mass.player_queues.play_media(
-            queue_id=player_id,
+            queue_id=self._mass_player_id(player_id),
             media=media,
             option=queue_option,
         )
@@ -2258,11 +2260,11 @@ class BrowseLibraryHandler:
         start_if_idle: Callable[[], Awaitable[None]],
     ) -> None:
         """Queue an ordered list of items per queue_option, playing from play_index if given."""
-        queue = self.mass.player_queues.get(player_id)
+        queue = self.mass.player_queues.get(self._mass_player_id(player_id))
         had_items = queue is not None and int(queue.items) > 0
         old_current = queue.current_index if queue is not None else None
         await self.mass.player_queues.play_media(
-            queue_id=player_id,
+            queue_id=self._mass_player_id(player_id),
             media=list(tracks),
             option=queue_option,
         )
@@ -2281,7 +2283,9 @@ class BrowseLibraryHandler:
                 )
                 target = idx
                 if 0 <= idx < len(tracks):
-                    queued = self.mass.player_queues.items(player_id, limit=2000, offset=0)
+                    queued = self.mass.player_queues.items(
+                        self._mass_player_id(player_id), limit=2000, offset=0
+                    )
                     target = next(
                         (
                             position
@@ -2292,7 +2296,9 @@ class BrowseLibraryHandler:
                         ),
                         first_inserted + idx,
                     )
-                await self.mass.player_queues.play_index(queue_id=player_id, index=target)
+                await self.mass.player_queues.play_index(
+                    queue_id=self._mass_player_id(player_id), index=target
+                )
             # A load fires two pushes, as in LMS (see push_show_briefly and push_play_icon in
             # cli.py): the "song" popup (30s) and the icon-only "play" popup. REPLACE also starts
             # playing immediately, so it gets both.
@@ -2336,7 +2342,7 @@ class BrowseLibraryHandler:
         if not tracks:
             return
         await self.mass.player_queues.play_media(
-            queue_id=player_id,
+            queue_id=self._mass_player_id(player_id),
             media=list(tracks),
             option=queue_option,
         )
@@ -2380,13 +2386,19 @@ class BrowseLibraryHandler:
         :param player_id: The device whose alarm is going off.
         """
         uri = self.mass.config.get_protocol_value(player_id, alarmclock.ALARM_PRESET_KEY)
-        if not uri or (mass_player := self.mass.players.get_player(player_id)) is None:
+        if (
+            not uri
+            or (mass_player := self.mass.players.get_player(self._mass_player_id(player_id)))
+            is None
+        ):
             logger.info("Alarm of %s: no sound to play, the device rings by itself", player_id)
             return
         self._alarm_volume_before.setdefault(player_id, int(mass_player.volume_level or 0))
-        await self.mass.players.cmd_power(player_id, True)
-        await self.mass.players.cmd_volume_set(player_id, alarmclock.ALARM_VOLUME)
-        await self.mass.player_queues.play_media(player_id, str(uri))
+        await self.mass.players.cmd_power(self._mass_player_id(player_id), True)
+        await self.mass.players.cmd_volume_set(
+            self._mass_player_id(player_id), alarmclock.ALARM_VOLUME
+        )
+        await self.mass.player_queues.play_media(self._mass_player_id(player_id), str(uri))
 
     async def _alarm_sound_stop(self, player_id: str) -> None:
         """
@@ -2397,8 +2409,8 @@ class BrowseLibraryHandler:
         volume = self._alarm_volume_before.pop(player_id, None)
         if volume is None:
             return
-        await self.mass.players.cmd_stop(player_id)
-        await self.mass.players.cmd_volume_set(player_id, volume)
+        await self.mass.players.cmd_stop(self._mass_player_id(player_id))
+        await self.mass.players.cmd_volume_set(self._mass_player_id(player_id), volume)
         # a station that was about to start its next track can start it after the stop: look again
         self.mass.create_task(self._alarm_sound_still_playing(player_id))
 
@@ -2412,13 +2424,13 @@ class BrowseLibraryHandler:
             await asyncio.sleep(alarmclock.ALARM_STOP_CHECK_SECONDS)
             if player_id in self._alarm_volume_before:
                 return  # the alarm rings again: this is its sound
-            player = self.mass.players.get_player(player_id)
+            player = self.mass.players.get_player(self._mass_player_id(player_id))
             if player is None or player.playback_state != PlaybackState.PLAYING:
                 return
             logger.info(
                 "Alarm of %s: still playing after it was stopped, stopping it again", player_id
             )
-            await self.mass.players.cmd_stop(player_id)
+            await self.mass.players.cmd_stop(self._mass_player_id(player_id))
 
     def _has_alarm_clock(self, player_id: str | None) -> bool:
         """Return whether the player is a device that keeps its own alarm timer (Radio, Touch, Controller, Boom)."""
@@ -2612,7 +2624,7 @@ class BrowseLibraryHandler:
             raise NotImplementedError
         playlist_index = int(playlist_index)
 
-        queue = self.mass.player_queues.get_active_queue(player_id)
+        queue = self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
         if queue is None:
             raise NotImplementedError
         if not 0 <= playlist_index < int(queue.items):
@@ -2721,7 +2733,9 @@ class BrowseLibraryHandler:
             raise NotImplementedError
         # Must be answered here: unhandled, jump_fwd reaches aioslimproto's _handle_button, which
         # plays the player's own buffered next item and skips the queue (stale after a paused edit).
-        queue = self.mass.player_queues.get_active_queue(slim_command.player_id)
+        queue = self.mass.player_queues.get_active_queue(
+            self._mass_player_id(slim_command.player_id)
+        )
         if queue is None:
             raise NotImplementedError
         await self.mass.player_queues.next(queue.queue_id)
@@ -2746,7 +2760,7 @@ class BrowseLibraryHandler:
         # power 1 / power 0, or no value to toggle; other arguments (seq_no etc.) are ignored
         powered = bool(int(args[0])) if args else not player.powered
         try:
-            await self.mass.players.cmd_power(player_id, powered)
+            await self.mass.players.cmd_power(self._mass_player_id(player_id), powered)
         except MusicAssistantError as err:
             logger.debug(
                 "Power command through Music Assistant failed (%s), using the built-in", err
@@ -2879,6 +2893,14 @@ class BrowseLibraryHandler:
             # for example an item without a duration, which cannot be seeked
             logger.warning("Seek to %ss was refused by Music Assistant: %s", target, err)
 
+    def _mass_player_id(self, player_id: str) -> str:
+        """
+        Return the id of the Music Assistant player a device belongs to, for its queue and commands.
+
+        :param player_id: The id the device reports, the id of its squeezelite protocol.
+        """
+        return self.mass.players.get_player_id_of_protocol(player_id) or player_id
+
     def _control_queue(self, player_id: str) -> tuple[str, bool] | None:
         """
         Return the queue that play, pause and seek on a device apply to, and if it is in a group.
@@ -2887,10 +2909,14 @@ class BrowseLibraryHandler:
         """
         # A device that is a member of a group plays the group's queue, not its own, so a command
         # from it has to go to that queue to reach every device of the group.
-        if (queue := self.mass.player_queues.get_active_queue(player_id)) is None:
+        if (
+            queue := self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
+        ) is None:
             return None
-        mass_player = self.mass.players.get_player(player_id)
-        in_group = queue.queue_id != player_id or bool(mass_player and mass_player.group_members)
+        mass_player = self.mass.players.get_player(self._mass_player_id(player_id))
+        in_group = queue.queue_id != self._mass_player_id(player_id) or bool(
+            mass_player and mass_player.group_members
+        )
         return queue.queue_id, in_group
 
     async def _handle_playlist(self, slim_command: SlimCLICommand) -> None:
@@ -2918,7 +2944,7 @@ class BrowseLibraryHandler:
         args = slim_command.args
         player_id = slim_command.player_id
         subcommand = args[0] if args else None
-        queue = self.mass.player_queues.get_active_queue(player_id)
+        queue = self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
         if queue is None:
             raise NotImplementedError
 
@@ -3051,7 +3077,7 @@ class BrowseLibraryHandler:
         if "playlist_timestamp" in result:
             result["playlist_timestamp"] = float(result["playlist_timestamp"])
 
-        queue = self.mass.player_queues.get_active_queue(player_id)
+        queue = self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
         if queue is None:
             # No active queue: the built-in's own result stands untouched.
             return result

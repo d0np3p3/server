@@ -630,6 +630,7 @@ async def test_the_ha_extras_module_gets_to_answer_first(
         ("stop", "_handle_stop"),
         ("mode", "_handle_mode"),
         ("time", "_handle_time"),
+        ("connect", "_handle_connect"),
     ],
 )
 async def test_each_command_goes_to_its_handler(
@@ -871,3 +872,27 @@ async def test_holding_a_station_offers_only_play_now_and_play_next() -> None:
     # a track keeps every option
     track = await handler._handle_trackinfo(_command("trackinfo", "items", uri="x://track/1"))
     assert len(track["item_loop"]) == 5
+
+
+async def test_choosing_another_server_on_the_device_sends_it_there() -> None:
+    """As LMS: the device switches when its server sends the serv frame with the new address."""
+    handler = _dispatch_handler()
+    client = SimpleNamespace(send_frame=AsyncMock())
+    handler.provider.slimproto.get_player = lambda _id: client
+    handler.mass.players.cmd_stop = AsyncMock()
+    await handler._handle_connect(_command("connect", "192.168.1.20"))
+    handler.mass.players.cmd_stop.assert_awaited_once_with("p1")
+    client.send_frame.assert_awaited_once_with(b"serv", bytes([192, 168, 1, 20]))
+    # 0 sends it back to the server it was on before
+    client.send_frame.reset_mock()
+    await handler._handle_connect(_command("connect", 0))
+    client.send_frame.assert_awaited_once_with(b"serv", bytes(4))
+
+
+async def test_a_server_switch_without_an_address_is_the_built_ins() -> None:
+    """A host name or a missing address cannot be put into the frame."""
+    handler = _dispatch_handler()
+    handler.provider.slimproto.get_player = lambda _id: SimpleNamespace(send_frame=AsyncMock())
+    for args in ((), ("lyrion.local",)):
+        with pytest.raises(NotImplementedError):
+            await handler._handle_connect(_command("connect", *args))

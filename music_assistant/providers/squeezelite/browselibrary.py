@@ -32,6 +32,7 @@ import asyncio
 import base64
 import dataclasses
 import inspect
+import ipaddress
 import logging
 import re
 import struct
@@ -1834,6 +1835,7 @@ class BrowseLibraryHandler:
             "sleepsettings": self._handle_sleep_settings,
             "display": self._handle_display,
             "show": self._handle_display,
+            "connect": self._handle_connect,
         }
         if (handler := handlers.get(command)) is not None:
             return await handler(slim_command)
@@ -3017,6 +3019,31 @@ class BrowseLibraryHandler:
                 raise NotImplementedError
             # the built-in would pause only this device and leave the rest of the group playing
             await self.mass.player_queues.pause(queue_id=queue_id)
+
+    async def _handle_connect(self, slim_command: SlimCLICommand) -> None:
+        """
+        Send a device to another server, which it asks for when another server is chosen on it.
+
+        :param slim_command: The command the device sent; its first argument is the IP address of the server.
+        """
+        # As LMS's clientConnectCommand: the device only switches when its current server tells it
+        # to, with the slimproto "serv" frame and the new server's IPv4 address (0 for the server it
+        # was on before). Without it the device waits on "Connecting" for good.
+        player_id = slim_command.player_id
+        client = self._slimproto.get_player(player_id) if player_id else None
+        target = str(slim_command.args[0]) if slim_command.args else ""
+        try:
+            address = 0 if target == "0" else int(ipaddress.IPv4Address(target))
+        except ValueError:
+            address = None
+        if client is None or player_id is None or address is None:
+            raise NotImplementedError
+        logger.info("%s switches to the server at %s", player_id, target)
+        try:
+            await self.mass.players.cmd_stop(self._mass_player_id(player_id))
+        except MusicAssistantError as err:
+            logger.debug("%s could not be stopped before switching: %s", player_id, err)
+        await client.send_frame(b"serv", struct.pack(">I", address))
 
     async def _handle_stop(self, slim_command: SlimCLICommand) -> None:
         """

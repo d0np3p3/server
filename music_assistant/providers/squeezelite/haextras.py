@@ -46,6 +46,8 @@ from music_assistant_models.config_entries import ConfigEntry
 from music_assistant_models.enums import ConfigEntryType
 from PIL import Image
 
+from . import devicetexts
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
@@ -152,8 +154,8 @@ async def menu_items(mass: MusicAssistant, player_id: str) -> list[dict[str, Any
             "node": "home",
             "isApp": 1,
             "id": "settingsHaExtras",
-            "text": "HA Extras",
-            "homeMenuText": "HA Extras",
+            "text": devicetexts.text("device.ha_extras"),
+            "homeMenuText": devicetexts.text("device.ha_extras"),
             "weight": 110,
             "actions": {"go": {"player": 0, "cmd": ["haextras", "items"], "params": {"menu": 1}}},
             # the client reads the tile icon from here when there is a window block
@@ -313,13 +315,17 @@ async def _states(ha: Any, entity_ids: list[str]) -> list[Any]:
 async def _panel_list(_ha: Any) -> list[dict[str, Any]]:
     """Return the panels of HA Extras. Add a panel here and a function below to extend it."""
     rows = [
-        _row(title, {"player": 0, "cmd": ["haextras", "items"], "params": {"panel": panel}}, icon)
-        for panel, title, icon in (
-            ("cameras", "Cameras", "cctv"),
-            ("dashboards", "Dashboards", "view-dashboard"),
-            ("controls", "Controls", "toggle-switch"),
-            ("scenes", "Scenes and Scripts", "palette"),
-            ("status", "Status", "gauge"),
+        _row(
+            devicetexts.text(title_key),
+            {"player": 0, "cmd": ["haextras", "items"], "params": {"panel": panel}},
+            icon,
+        )
+        for panel, title_key, icon in (
+            ("cameras", "device.cameras", "cctv"),
+            ("dashboards", "device.dashboards", "view-dashboard"),
+            ("controls", "device.controls", "toggle-switch"),
+            ("scenes", "device.scenes_and_scripts", "palette"),
+            ("status", "device.status", "gauge"),
         )
     ]
     for row in rows:

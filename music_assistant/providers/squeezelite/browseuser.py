@@ -24,6 +24,8 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import (
     set_impersonated_user,
 )
 
+from . import devicetexts
+
 if TYPE_CHECKING:
     from music_assistant_models.auth import User
 
@@ -34,8 +36,6 @@ LOGGER = logging.getLogger(f"{__package__}.browseuser")
 CONF_BROWSE_USER = "browse_as_user"
 # the value of the default choice: no user
 ANONYMOUS = "anonymous"
-# what the Settings row says when it is chosen
-CHANGE_HINT = 'Set "Browse as" in this player\'s settings in Music Assistant'
 
 
 def _player_id(mass: MusicAssistant, protocol_id: str) -> str:
@@ -141,12 +141,16 @@ async def menu_items(mass: MusicAssistant, player_id: str) -> list[dict[str, Any
     :param player_id: The player the menu is for.
     """
     user = await user_for_player(mass, player_id)
-    who = "Anonymous" if user is None else (user.display_name or user.username)
+    who = (
+        devicetexts.text("device.anonymous")
+        if user is None
+        else (user.display_name or user.username)
+    )
     return [
         {
             "node": "advancedSettings",
             "id": "settingsBrowseUser",
-            "text": f"Browse as: {who}",
+            "text": devicetexts.text("device.browse_as", who),
             "weight": 200,  # after the built-in rows, next to the platform and build lines
             "isANode": 1,
             # a text list, not the tiles a node opens by default
@@ -155,7 +159,7 @@ async def menu_items(mass: MusicAssistant, player_id: str) -> list[dict[str, Any
         {
             "node": "settingsBrowseUser",
             "id": "settingsBrowseUserHelp",
-            "text": CHANGE_HINT,
+            "text": devicetexts.text("device.change_hint"),
             "weight": 1,
             # closes the window, as the alarm message does (a row with no action cannot be left)
             "actions": {"go": {"player": 0, "cmd": ["jiveblankcommand"], "nextWindow": "parent"}},

@@ -18,6 +18,8 @@ from typing import Any
 
 from music_assistant_models.errors import MusicAssistantError
 
+from . import devicetexts
+
 LOGGER = logging.getLogger(__name__)
 
 # the volume fades out over the last seconds of the timer, in steps
@@ -133,14 +135,16 @@ class SleepTimers:
         LOGGER.info("Sleep timer of %s ran out: switched off", player_id)
 
 
-# the Sleep entry of the device's Settings menu, where Lyrion lists it
-MENU_ITEM = {
-    "text": "Sleep",
-    "id": "settingsSleep",
-    "node": "settings",
-    "weight": 65,
-    "actions": {"go": {"player": 0, "cmd": ["sleepsettings"]}},
-}
+def menu_item() -> dict[str, Any]:
+    """Return the Sleep entry of the device's Settings menu, where Lyrion lists it."""
+    return {
+        "text": devicetexts.text("device.sleep"),
+        "id": "settingsSleep",
+        "node": "settings",
+        "weight": 65,
+        "actions": {"go": {"player": 0, "cmd": ["sleepsettings"]}},
+    }
+
 
 # the times the Sleep menu offers, in minutes
 MENU_MINUTES = (15, 30, 45, 60, 90)
@@ -165,15 +169,22 @@ def menu(remaining: int) -> dict[str, Any]:
     if remaining:
         rows.append(
             {
-                "text": f"Sleeping in {_minutes(remaining)}",
+                "text": devicetexts.text("device.sleeping_in", _minutes(remaining)),
                 "style": "itemNoAction",
                 "actions": {"go": {"player": 0, "cmd": ["jiveblankcommand"]}},
             }
         )
-        rows.append(_row("Cancel Sleep", 0))
-    rows.extend(_row(f"Sleep in {minutes} minutes", minutes * 60) for minutes in MENU_MINUTES)
+        rows.append(_row(devicetexts.text("device.cancel_sleep"), 0))
     rows.extend(
-        _row(f"Fall asleep to {title} ({FALL_ASLEEP_MINUTES} min)", FALL_ASLEEP_MINUTES * 60, path)
+        _row(devicetexts.text("device.sleep_in_minutes", minutes), minutes * 60)
+        for minutes in MENU_MINUTES
+    )
+    rows.extend(
+        _row(
+            devicetexts.text("device.fall_asleep_to", title, FALL_ASLEEP_MINUTES),
+            FALL_ASLEEP_MINUTES * 60,
+            path,
+        )
         for path, title in FALL_ASLEEP_SOUNDS
     )
     return {"count": len(rows), "offset": 0, "item_loop": rows}
@@ -196,4 +207,6 @@ def _row(text: str, seconds: int, sound: str | None = None) -> dict[str, Any]:
 
 def _minutes(seconds: int) -> str:
     minutes = max(1, round(seconds / 60))
-    return "1 minute" if minutes == 1 else f"{minutes} minutes"
+    if minutes == 1:
+        return devicetexts.text("device.one_minute")
+    return devicetexts.text("device.minutes", minutes)

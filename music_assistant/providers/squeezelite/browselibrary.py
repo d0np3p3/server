@@ -63,6 +63,7 @@ from . import (
     applets,
     browseuser,
     devicestatus,
+    devicetexts,
     haextras,
     sleeptimer,
     sounds,
@@ -462,20 +463,20 @@ def tracks_base_actions(kwargs: dict[str, Any]) -> dict[str, Any]:
 # -- Long-press and play-control menus -------------------------------------------------------------
 
 
-# Music Assistant's long-press options: label and the playlistcontrol cmd each one sends.
+# Music Assistant's long-press options: the key of the label and the playlistcontrol cmd each one sends.
 _QUEUE_OPTIONS = (
-    ("Play Now (keep queue)", "load"),
-    ("Play Next (keep queue)", "insert"),
-    ("Add to the queue", "add"),
-    ("Play Now (replace queue)", "replace"),
-    ("Play Next (replace queue)", "replace_next"),
+    ("device.play_now_keep_queue", "load"),
+    ("device.play_next_keep_queue", "insert"),
+    ("device.add_to_queue", "add"),
+    ("device.play_now_replace_queue", "replace"),
+    ("device.play_next_replace_queue", "replace_next"),
 )
 
 
-# The long-press options of a radio station
+# The long-press options of a radio station, the same way
 _STATION_OPTIONS = (
-    ("Play Now", "load"),
-    ("Play Next", "insert"),
+    ("device.play_now", "load"),
+    ("device.play_next", "insert"),
 )
 
 
@@ -500,7 +501,10 @@ def _queue_option_row(text: str, params: dict[str, Any], cmd: str) -> dict[str, 
 
 def _queue_option_rows(params: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the five long-press rows for the item identified by params."""
-    return [_queue_option_row(text, params, cmd) for text, cmd in _QUEUE_OPTIONS]
+    return [
+        _queue_option_row(devicetexts.text(text_key), params, cmd)
+        for text_key, cmd in _QUEUE_OPTIONS
+    ]
 
 
 # -- Library lists ---------------------------------------------------------------------------------
@@ -1341,6 +1345,18 @@ async def get_favorites_all(
     }
 
 
+# the keys of the names Music Assistant has for the media types, translated in all its languages
+_MEDIA_TYPE_TITLES = {
+    "artists": "media.folder.artists.name",
+    "albums": "media.folder.albums.name",
+    "tracks": "media.folder.tracks.name",
+    "playlists": "media.folder.playlists.name",
+    "audiobooks": "media.folder.audiobooks.name",
+    "podcasts": "media.folder.podcasts.name",
+    "radio": "media.folder.radios.name",
+}
+
+
 def _search_category_menu(search: str) -> dict[str, Any]:
     """
     Return the category menu shown after typing a search term.
@@ -1352,18 +1368,18 @@ def _search_category_menu(search: str) -> dict[str, Any]:
     """
     # No per-category count is shown, since library_count() has no search param.
     categories = [
-        ("Search All", "search_all"),
-        ("Artists", "artists"),
-        ("Albums", "albums"),
-        ("Tracks", "tracks"),
-        ("Playlists", "playlists"),
-        ("Audiobooks", "audiobooks"),
-        ("Podcasts", "podcasts"),
-        ("Radio", "radio"),
+        ("device.search_all", "search_all"),
+        (_MEDIA_TYPE_TITLES["artists"], "artists"),
+        (_MEDIA_TYPE_TITLES["albums"], "albums"),
+        (_MEDIA_TYPE_TITLES["tracks"], "tracks"),
+        (_MEDIA_TYPE_TITLES["playlists"], "playlists"),
+        (_MEDIA_TYPE_TITLES["audiobooks"], "audiobooks"),
+        (_MEDIA_TYPE_TITLES["podcasts"], "podcasts"),
+        (_MEDIA_TYPE_TITLES["radio"], "radio"),
     ]
     item_loop = [
         {
-            "text": label,
+            "text": devicetexts.text(label_key),
             "type": "playlist",
             "actions": {
                 "go": {
@@ -1372,7 +1388,7 @@ def _search_category_menu(search: str) -> dict[str, Any]:
                 }
             },
         }
-        for label, submode in categories
+        for label_key, submode in categories
     ]
     return {
         "count": len(item_loop),
@@ -1407,18 +1423,18 @@ def _favorites_category_menu(*, anonymous: bool = False, hint_only: bool = False
     # Like _search_category_menu, with favorite_only threaded through instead of search. Category
     # rows reuse the My Music tile icons. The player's presets are not listed (see hide_presets).
     categories = [
-        ("All Favorites", "favorites_all", "favorites"),
-        ("Artists", "artists", "AllArtists"),
-        ("Albums", "albums", "Albums"),
-        ("Tracks", "tracks", "Albums"),
-        ("Playlists", "playlists", "Playlists"),
-        ("Audiobooks", "audiobooks", "AudioBooks"),
-        ("Podcasts", "podcasts", "podcasts"),
-        ("Radio", "radio", "radiolocal"),
+        ("device.all_favorites", "favorites_all", "favorites"),
+        (_MEDIA_TYPE_TITLES["artists"], "artists", "AllArtists"),
+        (_MEDIA_TYPE_TITLES["albums"], "albums", "Albums"),
+        (_MEDIA_TYPE_TITLES["tracks"], "tracks", "Albums"),
+        (_MEDIA_TYPE_TITLES["playlists"], "playlists", "Playlists"),
+        (_MEDIA_TYPE_TITLES["audiobooks"], "audiobooks", "AudioBooks"),
+        (_MEDIA_TYPE_TITLES["podcasts"], "podcasts", "podcasts"),
+        (_MEDIA_TYPE_TITLES["radio"], "radio", "radiolocal"),
     ]
     item_loop = [
         {
-            "text": label,
+            "text": devicetexts.text(label_key),
             "type": "playlist",
             "icon": _menu_icon(icon),
             "actions": {
@@ -1428,14 +1444,14 @@ def _favorites_category_menu(*, anonymous: bool = False, hint_only: bool = False
                 }
             },
         }
-        for label, submode, icon in categories
+        for label_key, submode, icon in categories
     ]
     if anonymous:
         # favorites belong to a Music Assistant user and an anonymous player has none: say how to fix it
         item_loop.insert(
             0,
             {
-                "text": 'No user chosen - set "Browse as" in this player\'s settings',
+                "text": devicetexts.text("device.no_user_chosen"),
                 # closes the window, as the alarm message does (a row with no action cannot be left)
                 "actions": {"go": _no_op("parent")},
             },
@@ -1456,137 +1472,154 @@ def _favorites_category_menu(*, anonymous: bool = False, hint_only: bool = False
 # -- Home menu -------------------------------------------------------------------------------------
 
 
-MY_MUSIC_NODE = [
-    {"node": "home", "id": "myMusic", "text": "My Music", "isANode": 1, "weight": 11},
-    {
-        # A single Artists tile: get_artists() doesn't distinguish album artists from
-        # all artists. Reuses AllArtists.png.
-        "node": "myMusic",
-        "id": "myMusicArtists",
-        "text": "Artists",
-        "homeMenuText": "Browse Artists",
-        "icon": _menu_icon("AllArtists"),
-        "weight": 45,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "artists"}}
+def my_music_node() -> list[dict[str, Any]]:
+    """Return the My Music node of the home menu and its entries, in the language of the device."""
+    return [
+        {
+            "node": "home",
+            "id": "myMusic",
+            "text": devicetexts.text("device.my_music"),
+            "isANode": 1,
+            "weight": 11,
         },
-    },
-    {
-        "node": "myMusic",
-        "id": "myMusicAlbums",
-        "text": "Albums",
-        "homeMenuText": "Browse Albums",
-        "icon": _menu_icon("Albums"),
-        "weight": 50,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "albums"}}
+        {
+            # A single Artists tile: get_artists() doesn't distinguish album artists from
+            # all artists. Reuses AllArtists.png.
+            "node": "myMusic",
+            "id": "myMusicArtists",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["artists"]),
+            "homeMenuText": devicetexts.text("device.browse_artists"),
+            "icon": _menu_icon("AllArtists"),
+            "weight": 45,
+            "actions": {
+                "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "artists"}}
+            },
         },
-    },
-    {
-        # Flat root-level track browse (get_all_tracks). Reuses Albums.png; there is no tracks icon.
-        "node": "myMusic",
-        "id": "myMusicTracks",
-        "text": "Tracks",
-        "homeMenuText": "Browse Tracks",
-        "icon": _menu_icon("Albums"),
-        "weight": 55,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "tracks"}}
+        {
+            "node": "myMusic",
+            "id": "myMusicAlbums",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["albums"]),
+            "homeMenuText": devicetexts.text("device.browse_albums"),
+            "icon": _menu_icon("Albums"),
+            "weight": 50,
+            "actions": {
+                "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "albums"}}
+            },
         },
-    },
-    {
-        # See get_playlists().
-        "node": "myMusic",
-        "id": "myMusicPlaylists",
-        "text": "Playlists",
-        "homeMenuText": "Playlists",
-        "icon": _menu_icon("Playlists"),
-        "weight": 60,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "playlists"}}
+        {
+            # Flat root-level track browse (get_all_tracks). Reuses Albums.png; there is no tracks icon.
+            "node": "myMusic",
+            "id": "myMusicTracks",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["tracks"]),
+            "homeMenuText": devicetexts.text("device.browse_tracks"),
+            "icon": _menu_icon("Albums"),
+            "weight": 55,
+            "actions": {
+                "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "tracks"}}
+            },
         },
-    },
-    {
-        # See get_audiobooks().
-        "node": "myMusic",
-        "id": "myMusicAudiobooks",
-        "text": "Audiobooks",
-        "homeMenuText": "Audiobooks",
-        "icon": _menu_icon("AudioBooks"),
-        "weight": 65,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "audiobooks"}}
+        {
+            # See get_playlists().
+            "node": "myMusic",
+            "id": "myMusicPlaylists",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["playlists"]),
+            "homeMenuText": devicetexts.text(_MEDIA_TYPE_TITLES["playlists"]),
+            "icon": _menu_icon("Playlists"),
+            "weight": 60,
+            "actions": {
+                "go": {
+                    "cmd": ["browselibrary", "items"],
+                    "params": {"menu": 1, "mode": "playlists"},
+                }
+            },
         },
-    },
-    {
-        # See get_podcasts()/get_podcast_episodes().
-        "node": "myMusic",
-        "id": "myMusicPodcasts",
-        "text": "Podcasts",
-        "homeMenuText": "Podcasts",
-        "icon": _menu_icon("podcasts"),
-        "weight": 70,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "podcasts"}}
+        {
+            # See get_audiobooks().
+            "node": "myMusic",
+            "id": "myMusicAudiobooks",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["audiobooks"]),
+            "homeMenuText": devicetexts.text(_MEDIA_TYPE_TITLES["audiobooks"]),
+            "icon": _menu_icon("AudioBooks"),
+            "weight": 65,
+            "actions": {
+                "go": {
+                    "cmd": ["browselibrary", "items"],
+                    "params": {"menu": 1, "mode": "audiobooks"},
+                }
+            },
         },
-    },
-    {
-        # Saved MA radio stations, playable directly; see get_radio_stations().
-        "node": "myMusic",
-        "id": "myMusicRadio",
-        "text": "Radio",
-        "homeMenuText": "Radio",
-        "icon": _menu_icon("radiolocal"),
-        "weight": 75,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "radio"}}
+        {
+            # See get_podcasts()/get_podcast_episodes().
+            "node": "myMusic",
+            "id": "myMusicPodcasts",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["podcasts"]),
+            "homeMenuText": devicetexts.text(_MEDIA_TYPE_TITLES["podcasts"]),
+            "icon": _menu_icon("podcasts"),
+            "weight": 70,
+            "actions": {
+                "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "podcasts"}}
+            },
         },
-    },
-    {
-        # Search: see _search_category_menu(). The client replaces __TAGGEDINPUT__ with what was
-        # typed, so kwargs["search"] arrives as the plain query.
-        "node": "myMusic",
-        "id": "myMusicSearch",
-        "text": "Search",
-        "homeMenuText": "Search",
-        "weight": 80,
-        "input": {"len": 3},
-        "actions": {
-            "go": {
-                "cmd": ["browselibrary", "items"],
-                "params": {"menu": 1, "mode": "search", "search": "__TAGGEDINPUT__"},
-            }
+        {
+            # Saved MA radio stations, playable directly; see get_radio_stations().
+            "node": "myMusic",
+            "id": "myMusicRadio",
+            "text": devicetexts.text(_MEDIA_TYPE_TITLES["radio"]),
+            "homeMenuText": devicetexts.text(_MEDIA_TYPE_TITLES["radio"]),
+            "icon": _menu_icon("radiolocal"),
+            "weight": 75,
+            "actions": {
+                "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "radio"}}
+            },
         },
-    },
-    {
-        # Weights run from 40 to 80: before JiveLite's own Switch Library entry (about 100). The
-        # icon is the plain unsized name: _resolve_static_icon_path strips the requested size
-        # suffix and looks for favorites_225x225_m.png, then favorites.png, in static/.
-        "node": "myMusic",
-        "id": "myMusicFavorites",
-        "text": "Favorites",
-        "homeMenuText": "Favorites",
-        "icon": _menu_icon("favorites"),
-        "weight": 40,
-        "actions": {
-            "go": {"cmd": ["browselibrary", "items"], "params": {"menu": 1, "mode": "favorites"}}
+        {
+            # Search: see _search_category_menu(). The client replaces __TAGGEDINPUT__ with what was
+            # typed, so kwargs["search"] arrives as the plain query.
+            "node": "myMusic",
+            "id": "myMusicSearch",
+            "text": devicetexts.text("device.search"),
+            "homeMenuText": devicetexts.text("device.search"),
+            "weight": 80,
+            "input": {"len": 3},
+            "actions": {
+                "go": {
+                    "cmd": ["browselibrary", "items"],
+                    "params": {"menu": 1, "mode": "search", "search": "__TAGGEDINPUT__"},
+                }
+            },
         },
-    },
-    {
-        # Lyrion's Sounds & Effects plugin: nature sounds, musical loops, effects and alarm tones. Like a Lyrion
-        # plugin it is an app (isApp), which the device lists under My Apps
-        "node": "home",
-        "id": "sounds",
-        "isApp": 1,
-        "text": "Sounds & Effects",
-        "homeMenuText": "Sounds & Effects",
-        "icon": _menu_icon("icon_internet_radio_remote"),
-        "weight": 85,
-        "actions": {"go": {"cmd": ["masounds", "items"], "params": {"menu": 1}}},
-    },
-    # Not included: Settings, Random Mix and plugin-contributed entries (TuneIn etc.), which map to
-    # separate MA subsystems.
-]
+        {
+            # Weights run from 40 to 80: before JiveLite's own Switch Library entry (about 100). The
+            # icon is the plain unsized name: _resolve_static_icon_path strips the requested size
+            # suffix and looks for favorites_225x225_m.png, then favorites.png, in static/.
+            "node": "myMusic",
+            "id": "myMusicFavorites",
+            "text": devicetexts.text("device.favorites"),
+            "homeMenuText": devicetexts.text("device.favorites"),
+            "icon": _menu_icon("favorites"),
+            "weight": 40,
+            "actions": {
+                "go": {
+                    "cmd": ["browselibrary", "items"],
+                    "params": {"menu": 1, "mode": "favorites"},
+                }
+            },
+        },
+        {
+            # Lyrion's Sounds & Effects plugin: nature sounds, musical loops, effects and alarm tones. Like a Lyrion
+            # plugin it is an app (isApp), which the device lists under My Apps
+            "node": "home",
+            "id": "sounds",
+            "isApp": 1,
+            "text": devicetexts.text("device.sounds_and_effects"),
+            "homeMenuText": devicetexts.text("device.sounds_and_effects"),
+            "icon": _menu_icon("icon_internet_radio_remote"),
+            "weight": 85,
+            "actions": {"go": {"cmd": ["masounds", "items"], "params": {"menu": 1}}},
+        },
+        # Not included: Settings, Random Mix and plugin-contributed entries (TuneIn etc.), which map to
+        # separate MA subsystems.
+    ]
 
 
 def hide_presets(cli: Any) -> None:
@@ -1610,54 +1643,62 @@ def hide_presets(cli: Any) -> None:
 # but only for skins that set NOWPLAYING_MENU; menu items are keyed by id, so a client that already
 # has one replaces it instead of showing a duplicate. The item-level nextWindow does the navigation
 # (the client only honors it there for home menu items); jiveblankcommand is the server-side no-op.
-NOW_PLAYING_ITEM = {
-    "node": "home",
-    "id": "appletNowPlaying",
-    "text": "Now Playing",
-    "weight": 1,
-    "nextWindow": "nowPlaying",
-    "actions": {
-        "go": _no_op("nowPlaying"),
-    },
-}
+def now_playing_item() -> dict[str, Any]:
+    """Return the home menu's shortcut to Now Playing."""
+    return {
+        "node": "home",
+        "id": "appletNowPlaying",
+        "text": devicetexts.text("device.now_playing"),
+        "weight": 1,
+        "nextWindow": "nowPlaying",
+        "actions": {
+            "go": _no_op("nowPlaying"),
+        },
+    }
 
 
 # The alarm button (UE radios have one) opens the menu entry with id settingsAlarm and does nothing
 # when there is none. Alarms are not supported, so the entry is a node with one line saying so and
 # where an alarm can come from.
-ALARM_NOT_SUPPORTED = [
-    {
-        "node": "settings",
-        "id": "settingsAlarm",
-        "text": "Alarm Clock",
-        "homeMenuText": "Alarm Clock",
-        "isANode": 1,
-        "weight": 100,
-        # text_list: the children open as a list, not as the grid tiles a node uses by default,
-        # which squeezed one line into a narrow tile on a wide screen.
-        "windowStyle": "text_list",
-    },
-    {
-        "node": "settingsAlarm",
-        "id": "settingsAlarmNotSupported",
-        "text": "Not Supported - HA can trigger alarm via automation",
-        "weight": 1,
-        # An ordinary row whose go action is the server's no-op that closes the window: a row with
-        # no action at all left JiveLite's window impossible to close.
-        "actions": {"go": _no_op("parent")},
-    },
-]
+def alarm_not_supported() -> list[dict[str, Any]]:
+    """Return the Alarm Clock entry of a device without an alarm timer: one line saying so."""
+    return [
+        {
+            "node": "settings",
+            "id": "settingsAlarm",
+            "text": devicetexts.text("device.alarm_clock"),
+            "homeMenuText": devicetexts.text("device.alarm_clock"),
+            "isANode": 1,
+            "weight": 100,
+            # text_list: the children open as a list, not as the grid tiles a node uses by default,
+            # which squeezed one line into a narrow tile on a wide screen.
+            "windowStyle": "text_list",
+        },
+        {
+            "node": "settingsAlarm",
+            "id": "settingsAlarmNotSupported",
+            "text": devicetexts.text("device.alarm_not_supported"),
+            "weight": 1,
+            # An ordinary row whose go action is the server's no-op that closes the window: a row with
+            # no action at all left JiveLite's window impossible to close.
+            "actions": {"go": _no_op("parent")},
+        },
+    ]
 
 
 # Settings > Alarm Clock of a device with its own alarm timer (the alarm button opens this entry too): the same entry
 # and command a Logitech Media Server uses, answered by alarmclock.
-ALARM_CLOCK_ITEM: dict[str, Any] = {
-    "node": "settings",
-    "id": "settingsAlarm",
-    "text": "Alarm Clock",
-    "weight": 29,
-    "actions": {"go": {"player": 0, "cmd": ["alarmsettings"]}},
-}
+def alarm_clock_item() -> dict[str, Any]:
+    """Return the Alarm Clock entry of a device with its own alarm timer."""
+    return {
+        "node": "settings",
+        "id": "settingsAlarm",
+        "text": devicetexts.text("device.alarm_clock"),
+        "weight": 29,
+        "actions": {"go": {"player": 0, "cmd": ["alarmsettings"]}},
+    }
+
+
 # the commands of those menus and of the device's alarm handling
 ALARM_COMMANDS = frozenset(
     {"alarmsettings", "alarm", "alarms", "jiveupdatealarm", "jiveupdatealarmdays", "jivealarm"}
@@ -1666,7 +1707,7 @@ ALARM_COMMANDS = frozenset(
 
 def get_menu(index: int = 0, quantity: int = 100) -> dict[str, Any]:
     """Return the home menu: the Now Playing shortcut, the My Music node and the alarm entry."""
-    item_loop = [NOW_PLAYING_ITEM, *MY_MUSIC_NODE, *ALARM_NOT_SUPPORTED]
+    item_loop = [now_playing_item(), *my_music_node(), *alarm_not_supported()]
     window, total, offset = _paginate(item_loop, index, quantity)
     return {"item_loop": window, "offset": offset, "count": total}
 
@@ -1712,9 +1753,12 @@ class BrowseLibraryHandler:
         # Async because the listings await mass.music.* calls. NotImplementedError from _dispatch is
         # the intentional "let aioslimproto's built-in handle this" signal, not an error.
         # The request runs as the user the player is set to browse as (none unless its setting says so).
+        # The menus are answered in the language of the device, as on Lyrion.
         user = await browseuser.user_for_player(self.mass, slim_command.player_id)
-        with browseuser.acting_as(user):
-            return await self._dispatch(slim_command)
+        language = getattr(slim_command, "language", "")
+        async with devicetexts.speaking(self.mass, language):
+            with browseuser.acting_as(user):
+                return await self._dispatch(slim_command)
 
     def start_alarm_ringer(self) -> None:
         """Start following the alarms of the devices."""
@@ -1752,7 +1796,7 @@ class BrowseLibraryHandler:
             menu["count"] += len(haextras_items)  # HA-EXTRAS
             browse_user_items = await browseuser.menu_items(self.mass, slim_command.player_id)
             # the Sleep entry of the Settings menu, as on Lyrion
-            menu["item_loop"] += [*browse_user_items, dict(sleeptimer.MENU_ITEM)]
+            menu["item_loop"] += [*browse_user_items, sleeptimer.menu_item()]
             menu["count"] += len(browse_user_items) + 1
             if self._has_alarm_clock(slim_command.player_id):
                 # a device with the AlarmSnooze applet gets the real alarm menus, not the "not supported" line
@@ -1761,7 +1805,7 @@ class BrowseLibraryHandler:
                     for row in menu["item_loop"]
                     if row.get("id") not in ("settingsAlarm", "settingsAlarmNotSupported")
                 ]
-                menu["item_loop"].append(ALARM_CLOCK_ITEM)
+                menu["item_loop"].append(alarm_clock_item())
                 menu["count"] = len(menu["item_loop"])
             return menu
 
@@ -2152,7 +2196,14 @@ class BrowseLibraryHandler:
             # with the item's title and artwork). A load gets the "song" popup above instead.
             self._slimproto.cli.push_show_briefly(
                 player_id,
-                text=["Adding" if queue_option == QueueOption.ADD else "to play next...", title],
+                text=[
+                    devicetexts.text(
+                        "device.adding"
+                        if queue_option == QueueOption.ADD
+                        else "device.to_play_next"
+                    ),
+                    title,
+                ],
                 icon_id=icon_id,
             )
 
@@ -2492,7 +2543,11 @@ class BrowseLibraryHandler:
             self._slimproto.cli.push_show_briefly(
                 player_id,
                 text=[
-                    "Adding" if queue_option == QueueOption.ADD else "to play next...",
+                    devicetexts.text(
+                        "device.adding"
+                        if queue_option == QueueOption.ADD
+                        else "device.to_play_next"
+                    ),
                     name,
                 ],
                 icon_id=icon_id,
@@ -2529,7 +2584,11 @@ class BrowseLibraryHandler:
             self._slimproto.cli.push_show_briefly(
                 player_id,
                 text=[
-                    "Adding" if queue_option == QueueOption.ADD else "to play next...",
+                    devicetexts.text(
+                        "device.adding"
+                        if queue_option == QueueOption.ADD
+                        else "device.to_play_next"
+                    ),
                     artist.name,
                 ],
                 icon_id=f"artist-{artist.item_id}",
@@ -2728,7 +2787,10 @@ class BrowseLibraryHandler:
             # Adding a station or playing it with the queue kept replaces the queue all the same
             # (see _playlistcontrol), so only the options that differ are offered.
             return _text_list_menu(
-                [_queue_option_row(text, base_params, cmd) for text, cmd in _STATION_OPTIONS]
+                [
+                    _queue_option_row(devicetexts.text(text_key), base_params, cmd)
+                    for text_key, cmd in _STATION_OPTIONS
+                ]
             )
 
         item_loop = _queue_option_rows(base_params)
@@ -2840,7 +2902,11 @@ class BrowseLibraryHandler:
                 "offset": 0,
                 "window": {"windowStyle": "text_list"},
                 "item_loop": [
-                    {"text": "Nothing in the queue", "type": "text", "style": "itemNoAction"}
+                    {
+                        "text": devicetexts.text("device.nothing_in_queue"),
+                        "type": "text",
+                        "style": "itemNoAction",
+                    }
                 ],
             }
         current_index = queue.current_index or 0
@@ -3392,23 +3458,23 @@ class BrowseLibraryHandler:
                 {
                     # No "type" key: with "type": "playlist" the row opened a blank screen and sent
                     # no request. "Clear queue" (not LMS's "Clear Playlist") matches the MA app.
-                    "text": "Clear queue",
+                    "text": devicetexts.text("device.clear_queue"),
                     "icon": _menu_icon("playlistclear"),
                     "count": 3,
                     "offset": 0,
                     "item_loop": [
                         {
-                            "text": "Cancel",
+                            "text": devicetexts.text("device.cancel"),
                             "actions": {"go": _no_op()},
                             "nextWindow": "parent",
                         },
                         {
-                            "text": "Clear queue",
+                            "text": devicetexts.text("device.clear_queue"),
                             "actions": {"do": {"player": 0, "cmd": ["playlist", "clear"]}},
                             "nextWindow": "home",
                         },
                         {
-                            "text": "Clear queue and history",
+                            "text": devicetexts.text("device.clear_queue_and_history"),
                             "actions": {
                                 "do": {"player": 0, "cmd": ["playlist", "clear", "history"]}
                             },

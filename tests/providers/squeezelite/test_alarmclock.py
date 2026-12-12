@@ -304,7 +304,15 @@ def test_the_screen_of_an_alarm_has_on_off_time_days_sound_repeat_and_remove() -
 def test_the_days_screen_is_seven_checkboxes_starting_with_sunday() -> None:
     """Ticking adds a day and unticking takes it away."""
     rows = ac.days_menu(ac.Alarm("a1", 1, "0111110"))["item_loop"]
-    assert [row["text"] for row in rows] == list(ac.DAY_NAMES)
+    assert [row["text"] for row in rows] == [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ]
     assert [row["checkbox"] for row in rows] == [0, 1, 1, 1, 1, 1, 0]
     assert rows[0]["actions"]["on"]["params"] == {"id": "a1", "dowAdd": "0"}
     assert rows[6]["actions"]["off"]["params"] == {"id": "a1", "dowDel": "6"}

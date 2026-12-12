@@ -126,7 +126,7 @@ async def _run_as_seen(mass: MagicMock, player_id: str) -> User | None:
         return "done"
 
     handler._dispatch = _dispatch
-    assert await handler(MagicMock(player_id=player_id)) == "done"
+    assert await handler(MagicMock(player_id=player_id, language="")) == "done"
     return seen[0]
 
 
@@ -152,7 +152,7 @@ async def test_the_advanced_settings_row_says_who_the_device_browses_as_and_wher
     assert row["isANode"] == 1
     assert row["windowStyle"] == "text_list"
     assert hint["node"] == row["id"]
-    assert hint["text"] == browseuser.CHANGE_HINT
+    assert hint["text"] == 'Set "Browse as" in this player\'s settings in Music Assistant'
     assert "Music Assistant" in hint["text"]
     assert hint["actions"]["go"]["nextWindow"] == "parent"
     named = await browseuser.menu_items(_mass([_user("2", "kim", name="Kim")], "2"), "p1")

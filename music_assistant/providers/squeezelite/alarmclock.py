@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from music_assistant.helpers.datetime import host_timezone_name
 
-from . import sounds
+from . import devicetexts, sounds
 
 if TYPE_CHECKING:
     from aioslimproto.client import SlimClient
@@ -48,19 +48,19 @@ ALARM_MODELS = frozenset({"baby", "fab4", "controller", "boom"})
 # the sound of an alarm: "" is the first preset, BUILTIN_SOUND the device's own tone, "loop://<path>" a sound of Sounds &
 # Effects, anything else a uri that Music Assistant plays
 BUILTIN_SOUND = "builtin"
-_SOUND_TITLES = {"": "First Preset", BUILTIN_SOUND: "Built-in Alarm Tone"}
-DAY_NAMES = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+# the keys of the titles of the sounds that are not one of Sounds & Effects
+_SOUND_TITLE_KEYS = {"": "device.first_preset", BUILTIN_SOUND: "device.builtin_alarm_tone"}
+# the keys of the names of the days, Sunday first
+DAY_NAME_KEYS = tuple(
+    f"device.{day}"
+    for day in ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+)
 ALL_DAYS = "1111111"
 DEFAULT_NEW_ALARM_TIME = 7 * 3600  # the time the entry window starts on
 # a one-time alarm stays switched on this long after it is due, so the alarm ringer is sure to see it
 FIRED_GRACE_SECONDS = 10
 SNOOZE_SECONDS = 540
 TIMEOUT_SECONDS = 3600
-
-_ENTRY_HELP = (
-    "Use the scroll wheel to change clock digits, then press the center button to select that digit. "
-    "Press the center button after time is entered to set the alarm time."
-)
 
 
 @dataclass
@@ -319,7 +319,7 @@ def _time_entry(
         "text": title,
         "nextWindow": next_window,
         "input": {
-            "help": {"text": _ENTRY_HELP},
+            "help": {"text": devicetexts.text("device.alarm_time_help")},
             "initialText": initial,
             "_inputStyle": "time",
             "len": 1,
@@ -333,8 +333,8 @@ def settings_menu(book: AlarmBook) -> dict[str, Any]:
     """Return Settings > Alarm Clock: the All Alarms switch, one row for each alarm, and Add Alarm."""
     items: list[dict[str, Any]] = [
         {
-            "text": "All Alarms",
-            "choiceStrings": ["Off", "On"],
+            "text": devicetexts.text("device.all_alarms"),
+            "choiceStrings": [devicetexts.text("device.off"), devicetexts.text("device.on")],
             "selectedIndex": 2 if book.enabled else 1,
             "actions": {
                 "do": {
@@ -349,7 +349,7 @@ def settings_menu(book: AlarmBook) -> dict[str, Any]:
     for number, alarm in enumerate(book.alarms, 1):
         items.append(
             {
-                "text": f"Alarm {number}: {format_time(alarm.time)}",
+                "text": devicetexts.text("device.alarm_row", number, format_time(alarm.time)),
                 "actions": {
                     "go": {"player": 0, "cmd": ["jiveupdatealarm"], "params": _update_params(alarm)}
                 },
@@ -357,7 +357,7 @@ def settings_menu(book: AlarmBook) -> dict[str, Any]:
         )
     items.append(
         _time_entry(
-            "Add Alarm",
+            devicetexts.text("device.add_alarm"),
             DEFAULT_NEW_ALARM_TIME,
             {
                 "player": 0,
@@ -376,8 +376,8 @@ def sound_title(sound: str) -> str:
 
     :param sound: The sound as an alarm stores it.
     """
-    if sound in _SOUND_TITLES:
-        return _SOUND_TITLES[sound]
+    if sound in _SOUND_TITLE_KEYS:
+        return devicetexts.text(_SOUND_TITLE_KEYS[sound])
     return sounds.TITLES.get(sounds.sound_path(sound) or "", sound)
 
 
@@ -416,10 +416,10 @@ def sound_menu(alarm: Alarm, sound: str, category: Any = None) -> dict[str, Any]
         _title, category_sounds = sounds.CATEGORIES.get(str(category), ("", ()))
         items = [choice(title, f"{sounds.LOOP_PREFIX}{path}") for path, title in category_sounds]
     else:
-        items = [choice(title, value) for value, title in _SOUND_TITLES.items()]
+        items = [choice(devicetexts.text(key), value) for value, key in _SOUND_TITLE_KEYS.items()]
         items += [
             {
-                "text": title,
+                "text": sounds.category_title(key),
                 "actions": {
                     "go": {
                         "player": 0,
@@ -428,7 +428,7 @@ def sound_menu(alarm: Alarm, sound: str, category: Any = None) -> dict[str, Any]
                     }
                 },
             }
-            for key, (title, _sounds) in sounds.CATEGORIES.items()
+            for key in sounds.CATEGORIES
         ]
     return {"count": len(items), "offset": "0", "item_loop": items}
 
@@ -446,20 +446,25 @@ def update_menu(alarm: Alarm, sound: str = "") -> dict[str, Any]:
 
     items: list[dict[str, Any]] = [
         {
-            "text": "Enabled",
+            "text": devicetexts.text("device.enabled"),
             "checkbox": int(alarm.enabled),
             "onClick": "refreshOrigin",
             "actions": {"on": update(enabled=1), "off": update(enabled=0)},
         },
-        _time_entry("Set Time", alarm.time, {**update(time="__TAGGEDINPUT__")}, "parent"),
+        _time_entry(
+            devicetexts.text("device.set_time"),
+            alarm.time,
+            {**update(time="__TAGGEDINPUT__")},
+            "parent",
+        ),
         {
-            "text": "Choose Days",
+            "text": devicetexts.text("device.choose_days"),
             "actions": {
                 "go": {"player": 0, "cmd": ["jiveupdatealarmdays"], "params": {"id": alarm.id}}
             },
         },
         {
-            "text": f"Alarm Sound: {sound_title(sound)}",
+            "text": devicetexts.text("device.alarm_sound", sound_title(sound)),
             "actions": {
                 "go": {
                     "player": 0,
@@ -469,29 +474,29 @@ def update_menu(alarm: Alarm, sound: str = "") -> dict[str, Any]:
             },
         },
         {
-            "text": "Repeat Alarm",
+            "text": devicetexts.text("device.repeat_alarm"),
             "radio": int(alarm.repeat),
             "onClick": "refreshOrigin",
             "actions": {"do": update(repeat=1)},
         },
         {
-            "text": "One Time Alarm",
+            "text": devicetexts.text("device.one_time_alarm"),
             "radio": int(not alarm.repeat),
             "onClick": "refreshOrigin",
             "actions": {"do": update(repeat=0)},
         },
         {
-            "text": "Remove Alarm",
+            "text": devicetexts.text("device.remove_alarm"),
             "count": 2,
             "offset": 0,
             "item_loop": [
                 {
-                    "text": "Cancel",
+                    "text": devicetexts.text("device.cancel"),
                     "nextWindow": "parent",
                     "actions": {"go": {"player": 0, "cmd": ["jiveblankcommand"]}},
                 },
                 {
-                    "text": "Remove Alarm",
+                    "text": devicetexts.text("device.remove_alarm"),
                     "nextWindow": "grandparent",
                     "actions": {
                         "go": {"player": 0, "cmd": ["alarm", "delete"], "params": {"id": alarm.id}}
@@ -507,7 +512,7 @@ def days_menu(alarm: Alarm) -> dict[str, Any]:
     """Return the days of an alarm as seven checkboxes, Sunday first."""
     items = [
         {
-            "text": name,
+            "text": devicetexts.text(name_key),
             "checkbox": int(alarm.days[index] == "1"),
             "onClick": "refreshGrandparent",
             "actions": {
@@ -523,7 +528,7 @@ def days_menu(alarm: Alarm) -> dict[str, Any]:
                 },
             },
         }
-        for index, name in enumerate(DAY_NAMES)
+        for index, name_key in enumerate(DAY_NAME_KEYS)
     ]
     return {"count": 7, "offset": "0", "item_loop": items}
 

@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 from aiohttp import web
 
+from . import devicetexts
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
@@ -191,16 +193,25 @@ def sound_url(ip_address: str, port: int | None, path: str, loop: bool = True) -
     return f"http://{ip_address}:{port}{AUDIO_PATH}{path}{'' if loop else '?loop=0'}"
 
 
+def category_title(key: str) -> str:
+    """
+    Return the title of a category of Sounds & Effects, in the language of the device.
+
+    :param key: The key of the category.
+    """
+    return devicetexts.text(f"device.sound_category_{key}")
+
+
 def categories_menu() -> dict[str, Any]:
     """Return My Music > Sounds & Effects: one row for each category."""
     items = [
         {
-            "text": title,
+            "text": category_title(key),
             "actions": {
                 "go": {"cmd": ["masounds", "items"], "params": {"menu": 1, "category": key}}
             },
         }
-        for key, (title, _sounds) in CATEGORIES.items()
+        for key in CATEGORIES
     ]
     return {"count": len(items), "offset": 0, "item_loop": items}
 

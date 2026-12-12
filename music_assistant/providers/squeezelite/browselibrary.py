@@ -3269,13 +3269,15 @@ class BrowseLibraryHandler:
             result.update(self._sleep_timers.status_fields(slim_command.player_id))
         if self._has_alarm_clock(slim_command.player_id):
             # the time of the next alarm: the device keeps it and rings by itself when it is due
-            result.update(
-                alarmclock.status_fields(
-                    self.mass,
-                    slim_command.player_id,
-                    ring=self._alarm_ringer.ring_of(str(slim_command.player_id)),
-                )
+            fields = alarmclock.status_fields(
+                self.mass,
+                slim_command.player_id,
+                ring=self._alarm_ringer.ring_of(str(slim_command.player_id)),
             )
+            client = self._slimproto.get_player(slim_command.player_id)
+            if client is not None and alarmclock.hand_to_player(client, fields):
+                fields = client.alarm_fields()
+            result.update(fields)
         return result
 
     def _mark_empty_presets(self, player_id: str | None, result: dict[str, Any]) -> None:

@@ -29,6 +29,8 @@ from music_assistant.helpers.datetime import host_timezone_name
 from . import sounds
 
 if TYPE_CHECKING:
+    from aioslimproto.client import SlimClient
+
     from music_assistant import MusicAssistant
 
     from .alarmring import Ring
@@ -261,6 +263,35 @@ def status_fields(
         "alarm_snooze_seconds": SNOOZE_SECONDS,
         "alarm_timeout_seconds": TIMEOUT_SECONDS,
     }
+
+
+def hand_to_player(client: SlimClient, fields: dict[str, Any]) -> bool:
+    """
+    Give the player the next alarm of status_fields, so that aioslimproto reports it in every status it sends.
+
+    aioslimproto keeps the alarm through a reconnect of the player, so a Wi-Fi drop does not disarm it.
+
+    :param client: The player's connection.
+    :param fields: The alarm fields from status_fields.
+    :returns: False for an alarm that is going off or snoozed: aioslimproto has no such state, so those fields go into
+        the status as they are.
+    """
+    state = fields.get("alarm_state")
+    if state == "set":
+        if client.alarm != fields:
+            client.set_alarm(
+                next_at=int(fields["alarm_next2"]),
+                repeat=bool(fields["alarm_repeat"]),
+                days=str(fields["alarm_days"]),
+                snooze_seconds=int(fields["alarm_snooze_seconds"]),
+                timeout_seconds=int(fields["alarm_timeout_seconds"]),
+            )
+        return True
+    if state == "none":
+        if client.alarm is not None:
+            client.clear_alarm()
+        return True
+    return False
 
 
 def _days_list(days: str) -> str:

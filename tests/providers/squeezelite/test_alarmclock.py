@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aioslimproto.client import SlimClient
 
 from music_assistant.providers.squeezelite import alarmclock as ac
 from music_assistant.providers.squeezelite import browselibrary as bl
@@ -345,7 +346,8 @@ def _handler(model: str | None, stored: dict[Any, Any] | None = None) -> Any:
     handler.mass = _mass(stored)
     handler.mass.players.get_player_id_of_protocol.return_value = None
     capabilities = {"Model": model} if model else {}
-    player = SimpleNamespace(_capabilities=capabilities)
+    player = SlimClient(MagicMock(), MagicMock(), lambda *_args: None)
+    player._capabilities = capabilities
     cli = MagicMock()
     cli._handle_menu = AsyncMock(return_value={"item_loop": []})
     handler.provider = SimpleNamespace(
@@ -432,6 +434,42 @@ async def test_the_status_of_a_radio_carries_its_next_alarm_and_a_squeezelite_pl
         handler._muted_level = lambda _id: None
         result = await handler._handle_queue_status(_command("status", "-", 1))
         assert result.get("alarm_state") == (expected or "none")
+
+
+async def test_the_next_alarm_is_handed_to_the_player_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The status then carries it, and aioslimproto keeps it in each status it sends and keeps it through a reconnect."""
+    monkeypatch.setattr(ac, "now_local", lambda: NOW)
+    stored: dict[Any, Any] = {}
+    _book_with(ac.Alarm("a", 12 * HOUR)).save(_mass(stored), "p1")
+    handler = _handler("baby", stored)
+    handler._queue_status = AsyncMock(return_value={"item_loop": [{"text": "x"}]})
+    handler._muted_level = lambda _id: None
+    client = handler.provider.slimproto.get_player("p1")
+
+    result = await handler._handle_queue_status(_command("status", "-", 1))
+
+    assert client.alarm == ac.status_fields(handler.mass, "p1", NOW)
+    assert result["alarm_next2"] == client.alarm["alarm_next2"]
+
+
+async def test_a_cleared_alarm_is_cleared_on_the_player_connection() -> None:
+    """No alarm left means alarm_state none, which disarms the device."""
+    client = SlimClient(MagicMock(), MagicMock(), lambda *_args: None)
+    client.set_alarm(next_at=2_000_000_000)
+
+    assert ac.hand_to_player(client, {"alarm_state": "none", "alarm_version": 2, "alarm_next": 0})
+    assert client.alarm is None
+    assert client.alarm_fields()["alarm_state"] == "none"
+
+
+async def test_an_alarm_going_off_stays_with_the_provider() -> None:
+    """A ringing or snoozed alarm is no state of aioslimproto, so its fields go into the status as they are."""
+    client = SlimClient(MagicMock(), MagicMock(), lambda *_args: None)
+
+    assert not ac.hand_to_player(client, {"alarm_state": "snooze", "alarm_next": 2_000_000_000})
+    assert client.alarm is None
 
 
 async def test_a_player_with_no_alarm_timer_answers_the_alarm_queries_with_none() -> None:

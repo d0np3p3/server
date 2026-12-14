@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -193,6 +194,28 @@ def sound_url(ip_address: str, port: int | None, path: str, loop: bool = True) -
     return f"http://{ip_address}:{port}{AUDIO_PATH}{path}{'' if loop else '?loop=0'}"
 
 
+def sound_title(path: str) -> str:
+    """
+    Return the title of a sound of Sounds & Effects, in the language of the device.
+
+    :param path: The sound's path; it must be one of TITLES.
+    """
+    return devicetexts.text(
+        f"device.sounds.{re.sub(r'[^a-z0-9]+', '_', path.removesuffix('.mp3').lower())}"
+    )
+
+
+def sounds_of(category: str) -> list[tuple[str, str]]:
+    """
+    Return the sounds of a category as (path, title), in the language of the device and sorted by title.
+
+    :param category: The key of the category; an unknown one has no sounds.
+    """
+    _title, category_sounds = CATEGORIES.get(category, ("", ()))
+    titled = [(path, sound_title(path)) for path, _english in category_sounds]
+    return sorted(titled, key=lambda sound: sound[1].casefold())
+
+
 def category_title(key: str) -> str:
     """
     Return the title of a category of Sounds & Effects, in the language of the device.
@@ -211,7 +234,7 @@ def categories_menu() -> dict[str, Any]:
                 "go": {"cmd": ["masounds", "items"], "params": {"menu": 1, "category": key}}
             },
         }
-        for key in CATEGORIES
+        for key in sorted(CATEGORIES, key=lambda key: category_title(key).casefold())
     ]
     return {"count": len(items), "offset": 0, "item_loop": items}
 
@@ -222,7 +245,6 @@ def sounds_menu(category: str) -> dict[str, Any]:
 
     :param category: The key of the category.
     """
-    _title, sounds = CATEGORIES.get(category, ("", ()))
     play = {"player": 0, "cmd": ["masounds", "play"], "nextWindow": "nowPlaying"}
     items = [
         {
@@ -234,7 +256,7 @@ def sounds_menu(category: str) -> dict[str, Any]:
                 "play": {**play, "params": {"path": path}},
             },
         }
-        for path, title in sounds
+        for path, title in sounds_of(category)
     ]
     return {"count": len(items), "offset": 0, "item_loop": items}
 

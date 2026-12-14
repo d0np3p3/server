@@ -378,7 +378,8 @@ def sound_title(sound: str) -> str:
     """
     if sound in _SOUND_TITLE_KEYS:
         return devicetexts.text(_SOUND_TITLE_KEYS[sound])
-    return sounds.TITLES.get(sounds.sound_path(sound) or "", sound)
+    path = sounds.sound_path(sound)
+    return sounds.sound_title(path) if path else sound
 
 
 def sound_menu(alarm: Alarm, sound: str, category: Any = None) -> dict[str, Any]:
@@ -413,8 +414,10 @@ def sound_menu(alarm: Alarm, sound: str, category: Any = None) -> dict[str, Any]
         }
 
     if category:
-        _title, category_sounds = sounds.CATEGORIES.get(str(category), ("", ()))
-        items = [choice(title, f"{sounds.LOOP_PREFIX}{path}") for path, title in category_sounds]
+        items = [
+            choice(title, f"{sounds.LOOP_PREFIX}{path}")
+            for path, title in sounds.sounds_of(str(category))
+        ]
     else:
         items = [choice(devicetexts.text(key), value) for value, key in _SOUND_TITLE_KEYS.items()]
         items += [
@@ -428,7 +431,9 @@ def sound_menu(alarm: Alarm, sound: str, category: Any = None) -> dict[str, Any]
                     }
                 },
             }
-            for key in sounds.CATEGORIES
+            for key in sorted(
+                sounds.CATEGORIES, key=lambda key: sounds.category_title(key).casefold()
+            )
         ]
     return {"count": len(items), "offset": "0", "item_loop": items}
 

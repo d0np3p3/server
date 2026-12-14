@@ -2252,7 +2252,7 @@ class BrowseLibraryHandler:
         url = sounds.sound_url(
             self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path, loop
         )
-        metadata = cast("Any", {"title": sounds.TITLES[path]})
+        metadata = cast("Any", {"title": sounds.sound_title(path)})
         await client.play_url(url, mime_type="audio/mpeg", metadata=metadata)
 
     async def _handle_sleep(self, slim_command: SlimCLICommand) -> dict[str, Any]:

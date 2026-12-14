@@ -178,15 +178,26 @@ async def _screensavers(ha: Any) -> list[dict[str, Any]]:
         state for state in states if _domain(state["entity_id"]) == "camera" or _is_dashboard(state)
     ]
     savers = []
-    for kind, title in (("cameras", "Cameras"), ("dashboards", "Dashboards")):
+    for kind in ("cameras", "dashboards"):
         if await _group(ha, kind):
             # one screensaver that rotates through all of them
             command = ["haextraspicture", f"group:{kind}", "slideshow:1"]
-            savers.append({"text": f"HA - {title} - All", "cmd": command})
+            savers.append(
+                {
+                    "text": devicetexts.text(
+                        "device.ha_screensaver_all", devicetexts.text(f"device.{kind}")
+                    ),
+                    "cmd": command,
+                }
+            )
     for state in pictures:
         command = ["haextraspicture", f"entity:{state['entity_id']}", "slideshow:1"]
-        kind = "Cameras" if _domain(state["entity_id"]) == "camera" else "Dashboards"
-        savers.append({"text": f"HA - {kind} - {_name(state)}", "cmd": command})
+        kind = devicetexts.text(
+            "device.cameras" if _domain(state["entity_id"]) == "camera" else "device.dashboards"
+        )
+        savers.append(
+            {"text": devicetexts.text("device.ha_screensaver", kind, _name(state)), "cmd": command}
+        )
     return savers
 
 
@@ -297,7 +308,7 @@ async def _ids_with(ha: Any, keep: Callable[[str], bool]) -> list[str] | None:
 
 
 def _no_label() -> list[dict[str, Any]]:
-    return [_row(f'Create a Home Assistant label named "{LABEL_NAME}"')]
+    return [_row(devicetexts.text("device.ha_create_label", LABEL_NAME))]
 
 
 def _name(state: Any) -> str:
@@ -340,7 +351,7 @@ async def _panel_cameras(ha: Any) -> list[dict[str, Any]]:
     if ids is None:
         return _no_label()
     rows = [_picture_row(state) for state in await _states(ha, ids)]
-    return rows or [_row("No cameras have the label")]
+    return rows or [_row(devicetexts.text("device.ha_no_cameras"))]
 
 
 def _is_dashboard(state: Any) -> bool:
@@ -354,14 +365,16 @@ async def _panel_dashboards(ha: Any) -> list[dict[str, Any]]:
         return _no_label()
     states = await _states(ha, [e for e in labeled if _domain(e) not in ("camera", *RUN_DOMAINS)])
     rows = [_picture_row(state) for state in states if _is_dashboard(state)]
-    return rows or [_row("No entity with a dashboard address has the label")]
+    return rows or [_row(devicetexts.text("device.ha_no_dashboards"))]
 
 
 def _value(state: Any) -> str:
     """Return the state as shown in a row: ON/OFF, numbers to one decimal, and the unit."""
     value = str(state["state"])
     if value in ("on", "off"):
-        return value.upper()
+        return devicetexts.text(f"device.{value}").upper()
+    if value in ("unavailable", "unknown"):
+        return devicetexts.text(f"device.ha_state_{value}")
     with contextlib.suppress(ValueError):  # not a number: shown as it is
         value = f"{float(value):.1f}".removesuffix(".0")
     unit = state["attributes"].get("unit_of_measurement")
@@ -381,7 +394,7 @@ async def _panel_controls(ha: Any) -> list[dict[str, Any]]:
             "params": {"panel": "device", "entity": state["entity_id"]},
         }
         rows.append(_state_row(state, action))
-    return rows or [_row("No lights or switches have the label")]
+    return rows or [_row(devicetexts.text("device.ha_no_controls"))]
 
 
 def _domain(entity: str) -> str:
@@ -400,26 +413,33 @@ async def _panel_scenes(ha: Any) -> list[dict[str, Any]]:
             "params": {"panel": "device", "entity": state["entity_id"]},
         }
         rows.append(_row(_name(state), action, _icon_name(state)))
-    return rows or [_row("No scenes or scripts have the label")]
+    return rows or [_row(devicetexts.text("device.ha_no_scenes"))]
 
 
 async def _panel_device(ha: Any, entity: str) -> list[dict[str, Any]]:
     """Return the menu for one entity: what it is, the choices that change it, and Cancel."""
     states = await _states(ha, [entity])
     if not states:
-        return [_row("Not available")]
+        return [_row(devicetexts.text("device.not_available"))]
     state = states[0]
     blank = {"player": 0, "cmd": ["jiveblankcommand"], "nextWindow": "refresh"}
     cancel = {"player": 0, "cmd": ["jiveblankcommand"], "nextWindow": "parentNoRefresh"}
     if state["state"] in ("unavailable", "unknown"):
         # nothing can be done to it, so only the way out is offered
-        return [_row(f"{_name(state)} is {_value(state)}", blank), _row("Cancel", cancel)]
+        return [
+            _row(devicetexts.text("device.ha_entity_is", _name(state), _value(state)), blank),
+            _row(devicetexts.text("device.cancel"), cancel),
+        ]
     if _domain(entity) in RUN_DOMAINS:
         header, command = _name(state), "haextrasrun"
-        choices = [("Run", "run")]
+        choices = [(devicetexts.text("device.ha_run"), "run")]
     else:
-        header, command = f"{_name(state)} is {_value(state)}", "haextrasset"
-        choices = [("Turn On", "on"), ("Turn Off", "off")]
+        header = devicetexts.text("device.ha_entity_is", _name(state), _value(state))
+        command = "haextrasset"
+        choices = [
+            (devicetexts.text("device.ha_turn_on"), "on"),
+            (devicetexts.text("device.ha_turn_off"), "off"),
+        ]
     # choosing one closes this menu, which refreshes the list behind it
     rows = [_row(header, blank)]
     for label, target in choices:
@@ -430,7 +450,7 @@ async def _panel_device(ha: Any, entity: str) -> list[dict[str, Any]]:
             "nextWindow": "parent",
         }
         rows.append(_row(label, action))
-    rows.append(_row("Cancel", cancel))
+    rows.append(_row(devicetexts.text("device.cancel"), cancel))
     return rows
 
 
@@ -443,7 +463,7 @@ async def _panel_status(ha: Any) -> list[dict[str, Any]]:
     rows = [
         _state_row(state, refresh) for state in await _states(ha, ids) if not _is_dashboard(state)
     ]
-    return rows or [_row("Nothing else has the label")]
+    return rows or [_row(devicetexts.text("device.ha_nothing_else"))]
 
 
 _PANELS: dict[str, Callable[[Any], Awaitable[list[dict[str, Any]]]]] = {
@@ -458,7 +478,7 @@ _PANELS: dict[str, Callable[[Any], Awaitable[list[dict[str, Any]]]]] = {
 async def _device_listing(ha: Any, entity: str) -> dict[str, Any]:
     allowed = await _ids_with(ha, lambda e: _domain(e) in (*TOGGLE_DOMAINS, *RUN_DOMAINS))
     if entity not in (allowed or []):
-        return _listing([_row("Not available")])
+        return _listing([_row(devicetexts.text("device.not_available"))])
     return _listing(await _panel_device(ha, entity))
 
 
@@ -512,9 +532,9 @@ async def handle(mass: MusicAssistant, slim_command: SlimCLICommand) -> dict[str
         return None
     ha = _hass(mass)
     if ha is None:
-        return _listing([_row("Home Assistant is not connected")])
+        return _listing([_row(devicetexts.text("device.ha_not_connected"))])
     if not _enabled(mass, slim_command.player_id):
-        return _listing([_row("HA Extras is not enabled for this device")])
+        return _listing([_row(devicetexts.text("device.ha_not_enabled"))])
     kwargs = slim_command.kwargs
     try:
         if slim_command.command == "haextras":
@@ -531,7 +551,7 @@ async def handle(mass: MusicAssistant, slim_command: SlimCLICommand) -> dict[str
         if not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", entity) or entity not in (
             await _labeled_entities(ha) or []
         ):
-            return _listing([_row("Not available")])
+            return _listing([_row(devicetexts.text("device.not_available"))])
         if slim_command.command == "haextrasset":
             target = str(kwargs.get("state", ""))
             if _domain(entity) in TOGGLE_DOMAINS and target in ("on", "off"):
@@ -544,11 +564,11 @@ async def handle(mass: MusicAssistant, slim_command: SlimCLICommand) -> dict[str
                 await ha.hass.call_service(_domain(entity), "turn_on", {"entity_id": entity})
             return {}
         if not entity.startswith("camera.") and not await _dashboard_address(ha, entity):
-            return _listing([_row("Not a camera or dashboard")])
+            return _listing([_row(devicetexts.text("device.ha_not_a_picture"))])
         return {"data": [_picture_entry(entity, await _entity_title(ha, entity))]}
     except Exception:  # Home Assistant being slow or down must not break the menu
         LOGGER.warning("HA Extras could not answer %s", slim_command.command, exc_info=True)
-        return _listing([_row("Home Assistant did not answer")])
+        return _listing([_row(devicetexts.text("device.ha_no_answer"))])
 
 
 # -- the picture, served on the CLI web port ------------------------------------------------------

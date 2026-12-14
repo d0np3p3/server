@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from music_assistant.providers.squeezelite import browselibrary as bl
-from music_assistant.providers.squeezelite import devicetexts
+from music_assistant.providers.squeezelite import devicetexts, sounds
 
 
 def _mass(german: dict[str, str]) -> Any:
@@ -65,3 +65,9 @@ async def test_the_home_menu_is_built_in_the_language_of_the_device() -> None:
     assert rows["myMusic"]["text"] == "Eigene Musik"
     assert rows["myMusicAlbums"]["text"] == "Alben"
     assert rows["myMusicAlbums"]["homeMenuText"] == "Browse Albums"
+
+
+def test_every_sound_has_a_text_with_its_english_title() -> None:
+    """Each sound of Sounds & Effects is named from strings.json, and in English that is the title it had before."""
+    for path, english in sounds.TITLES.items():
+        assert sounds.sound_title(path) == english

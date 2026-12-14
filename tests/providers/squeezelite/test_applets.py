@@ -27,15 +27,20 @@ def _folder_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *names: str) -
     for name in names:
         (folder / name).write_bytes(b"PK zip " + name.encode())
     monkeypatch.setattr(applets, "APPLET_DIR", folder.resolve())
+
+    async def nothing_from_lyrion(*_: Any) -> list[dict[str, str]]:
+        return []
+
+    monkeypatch.setattr(applets.lyrionapplets, "offered", nothing_from_lyrion)
     return folder
 
 
-def test_the_reply_lists_each_applet_with_its_zip_address_and_checksum(
+async def test_the_reply_lists_each_applet_with_its_zip_address_and_checksum(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The fields the Applet Installer reads: name, title, version, a relative address and the sha1 of the zip."""
     folder = _folder_with(monkeypatch, tmp_path, "FontReplacer.zip")
-    answer = applets.reply()
+    answer = await applets.reply(MagicMock())
     assert answer["count"] == 1
     entry = answer["item_loop"][0]
     assert entry["name"] == "FontReplacer"
@@ -46,22 +51,22 @@ def test_the_reply_lists_each_applet_with_its_zip_address_and_checksum(
     assert entry["sha"] == hashlib.sha1((folder / "FontReplacer.zip").read_bytes()).hexdigest()
 
 
-def test_the_device_status_applet_is_offered_with_its_zip(
+async def test_the_device_status_applet_is_offered_with_its_zip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """It is listed by its own name, next to the other applets."""
     _folder_with(monkeypatch, tmp_path, "FontReplacer.zip", "MaDeviceStatus.zip")
-    entries = {entry["name"]: entry for entry in applets.reply()["item_loop"]}
+    entries = {entry["name"]: entry for entry in (await applets.reply(MagicMock()))["item_loop"]}
     assert set(entries) == {"FontReplacer", "MaDeviceStatus"}
     assert entries["MaDeviceStatus"]["relurl"] == "/applets/MaDeviceStatus.zip"
 
 
-def test_an_applet_whose_zip_is_missing_is_not_offered(
+async def test_an_applet_whose_zip_is_missing_is_not_offered(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Nothing to download, nothing to list."""
     _folder_with(monkeypatch, tmp_path)
-    assert applets.reply() == {"count": 0, "item_loop": []}
+    assert await applets.reply(MagicMock()) == {"count": 0, "item_loop": []}
 
 
 async def test_the_zip_is_served_with_its_content_type(
@@ -94,6 +99,16 @@ async def test_the_jiveapplets_command_is_answered_with_the_applets(
 ) -> None:
     """The browse handler gives the device's request to the applet list instead of letting the built-in answer."""
     _folder_with(monkeypatch, tmp_path, "FontReplacer.zip")
+    asked: list[tuple[str, str]] = []
+
+    async def lyrion_offers(_mass: Any, target: str, version: str) -> list[dict[str, str]]:
+        asked.append((target, version))
+        return [
+            {"name": "FontReplacer", "version": "1.4a"},
+            {"name": "LineInButton", "version": "1.01"},
+        ]
+
+    monkeypatch.setattr(applets.lyrionapplets, "offered", lyrion_offers)
     handler: Any = bl.BrowseLibraryHandler.__new__(bl.BrowseLibraryHandler)
     handler.mass = SimpleNamespace(config=MagicMock(get_protocol_value=lambda *_: "anonymous"))
     command = SimpleNamespace(
@@ -103,8 +118,11 @@ async def test_the_jiveapplets_command_is_answered_with_the_applets(
         kwargs={"target": "jivelite", "version": "8.1.0"},
     )
     answer = await handler(command)
-    assert answer["count"] == 1
-    assert answer["item_loop"][0]["name"] == "FontReplacer"
+    assert asked == [("jivelite", "8.1.0")]
+    assert answer["count"] == 2
+    assert [item["name"] for item in answer["item_loop"]] == ["FontReplacer", "LineInButton"]
+    # this provider's own Font Replacer stays, not Lyrion's older one
+    assert "relurl" in answer["item_loop"][0]
 
 
 def test_the_zip_that_is_shipped_holds_the_applet_and_both_fonts() -> None:

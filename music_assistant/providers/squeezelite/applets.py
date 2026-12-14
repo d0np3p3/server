@@ -3,8 +3,9 @@ Applets the squeezelite provider offers to the devices through their Applet Inst
 
 A SqueezePlay or JiveLite device (Squeezebox Radio, Touch, Controller, piCorePlayer) asks its server for the applets it can install
 with the request "jiveapplets"; the answer lists each applet with a version, the address of its zip file and the checksum of that
-file. Logitech Media Server answers from the repositories its plugins add. Music Assistant does not, so the Applet Installer of
-such a device would be empty. The zip files are in static/applets/ and are served from the same web server as the menus.
+file. Logitech Media Server answers from the repositories its plugins add. This provider answers with its own applets, whose zip
+files are in static/applets/ and are served from the same web server as the menus, and with those of Lyrion's extension index
+that fit the device (see lyrionapplets.py).
 """
 
 from __future__ import annotations
@@ -12,9 +13,14 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
+
+from . import lyrionapplets
+
+if TYPE_CHECKING:
+    from music_assistant.mass import MusicAssistant
 
 APPLET_DIR = (Path(__file__).parent / "static" / "applets").resolve()
 APPLET_ROUTE = "/applets/{filename}"
@@ -48,9 +54,18 @@ def _sha1(path: Path) -> str:
     return hashlib.sha1(path.read_bytes(), usedforsecurity=False).hexdigest()
 
 
-def reply() -> dict[str, Any]:
-    """Return the answer to a "jiveapplets" request: one entry for each applet whose zip file is there."""
-    items = []
+async def reply(mass: MusicAssistant, target: str = "", version: str = "") -> dict[str, Any]:
+    """
+    Return the answer to a "jiveapplets" request.
+
+    It holds one entry for each applet of this provider whose zip file is there, and the applets of Lyrion's extension index
+    that fit the device, unless this provider has one of the same name.
+
+    :param mass: The Music Assistant instance.
+    :param target: The machine of the device, as in its request.
+    :param version: The firmware version of the device, as in its request.
+    """
+    items: list[dict[str, Any]] = []
     for filename, details in APPLETS.items():
         path = APPLET_DIR / filename
         if not path.is_file():
@@ -63,6 +78,12 @@ def reply() -> dict[str, Any]:
                 "sha": _sha1(path),
             }
         )
+    own = {item["name"] for item in items}
+    items.extend(
+        applet
+        for applet in await lyrionapplets.offered(mass, target, version)
+        if applet["name"] not in own
+    )
     return {"count": len(items), "item_loop": items}
 
 

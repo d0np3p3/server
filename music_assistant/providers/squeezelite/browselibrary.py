@@ -1811,7 +1811,11 @@ class BrowseLibraryHandler:
 
         if command == "jiveapplets":
             # the device's Applet Installer asks which applets this server offers
-            return applets.reply()
+            return await applets.reply(
+                self.mass,
+                str(slim_command.kwargs.get("target", "")),
+                str(slim_command.kwargs.get("version", "")),
+            )
 
         if command == "madevice":
             # the MaDeviceStatus applet of a device reports its memory, uptime and battery

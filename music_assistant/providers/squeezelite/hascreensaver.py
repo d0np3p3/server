@@ -4,8 +4,9 @@ The Home Assistant Clock screensaver: a clock with the weather, a few sensors, a
 The screensaver is the HAScreenSaver applet of Nornode's lms-ha-screensaver (MIT license), which this provider offers in the
 Applet Installer. On Lyrion the applet's server plugin answers its request "hascreensaver sensors" with a Home Assistant
 address and token of its own; here the answer comes from Music Assistant's Home Assistant plugin, from the entities that carry
-the HA Extras label: the first weather entity gives the weather symbol, the first sensors are shown with their values, and an
-open door, window or garage door shows the banner. The alarm badge shows the player's next alarm of its own alarm clock.
+the HA Extras label: the first weather entity (with none labeled, the first in Home Assistant) gives the weather symbol, the
+first sensors are shown with their values, and an open door, window or garage door shows the banner. The alarm badge shows
+the player's next alarm of its own alarm clock.
 """
 
 from __future__ import annotations
@@ -102,6 +103,10 @@ def _alarm(mass: MusicAssistant, player_id: str) -> dict[str, Any]:
 async def _from_home_assistant(ha: Any) -> dict[str, Any]:
     labeled = await haextras.labeled_entities(ha) or []
     weather = next((entity for entity in labeled if entity.startswith("weather.")), None)
+    if weather is None:
+        # without a labeled weather entity, Home Assistant's own (the first there is) gives the symbol
+        weathers = await ha.get_states(domains=["weather"])
+        weather = min((str(state["entity_id"]) for state in weathers), default=None)
     sensors = [entity for entity in labeled if entity.split(".", 1)[0] in SENSOR_DOMAINS]
     openings = [entity for entity in labeled if entity.startswith("binary_sensor.")]
     wanted = [*([weather] if weather else []), *sensors, *openings]

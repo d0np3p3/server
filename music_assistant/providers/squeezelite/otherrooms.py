@@ -26,13 +26,17 @@ VOLUME_STEP = 5
 
 
 def menu_item() -> dict[str, Any]:
-    """Return the Other Rooms entry of the device's home menu."""
+    """Return the Other Rooms entry, which the device lists under My Apps."""
     return {
-        "text": devicetexts.text("device.other_rooms"),
-        "id": "maOtherRooms",
         "node": "home",
+        "isApp": 1,
+        "id": "maOtherRooms",
+        "text": devicetexts.text("device.other_rooms"),
+        "homeMenuText": devicetexts.text("device.other_rooms"),
         "weight": 25,
         "actions": {"go": {"player": 0, "cmd": [COMMAND, "items"], "params": {"menu": 1}}},
+        # the client reads the tile icon from here when there is a window block
+        "window": {"windowStyle": "text_list", "icon": "haextras/icons/speaker.png"},
     }
 
 

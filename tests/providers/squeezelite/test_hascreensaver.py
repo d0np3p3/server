@@ -25,7 +25,19 @@ def with_ha(monkeypatch: pytest.MonkeyPatch) -> Any:
         ha = None
         if labeled is not None:
             ha = MagicMock()
-            ha.get_states = AsyncMock(return_value=states or [])
+            known = states or []
+
+            async def get_states(
+                *, entity_ids: list[str] | None = None, domains: list[str] | None = None
+            ) -> list[dict[str, Any]]:
+                return [
+                    state
+                    for state in known
+                    if state["entity_id"] in (entity_ids or [])
+                    or state["entity_id"].split(".")[0] in (domains or [])
+                ]
+
+            ha.get_states = AsyncMock(side_effect=get_states)
         monkeypatch.setattr(haextras, "home_assistant", lambda _mass: ha)
 
         async def labeled_entities(_ha: Any) -> list[str] | None:
@@ -144,3 +156,16 @@ def test_the_applet_is_offered_with_its_license() -> None:
         assert "MIT License" in archive.read("LICENSE.txt").decode()
     assert {"HAScreenSaverApplet.lua", "HAScreenSaverMeta.lua", "strings.txt"} <= names
     assert applets.APPLETS["HAScreenSaver.zip"]["name"] == "HAScreenSaver"
+
+
+@pytest.mark.usefixtures("no_alarm")
+async def test_without_a_labeled_weather_entity_the_first_in_home_assistant_is_used(
+    with_ha: Any,
+) -> None:
+    """The weather symbol shows even before anything carries the label."""
+    with_ha(
+        [],
+        [_state("weather.zuhause", "rainy"), _state("weather.forecast_home", "sunny")],
+    )
+    answer = await hascreensaver.reply(MagicMock(), "player")
+    assert answer["weather_icon"] == "sunny"

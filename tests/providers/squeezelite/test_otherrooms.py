@@ -161,3 +161,10 @@ async def test_an_unknown_player_is_not_available() -> None:
     """A player gone since the list was shown."""
     answer = await otherrooms.handle(_mass(_player(OWN, "Radio")), OWN, "player", {"id": "gone"})
     assert _texts(answer) == ["Not available"]
+
+
+def test_other_rooms_is_an_app_with_an_icon() -> None:
+    """The device lists the entry under My Apps, with the speaker icon."""
+    item = otherrooms.menu_item()
+    assert item["isApp"] == 1
+    assert item["window"]["icon"] == "haextras/icons/speaker.png"

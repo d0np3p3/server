@@ -3299,7 +3299,7 @@
   "provider.squeezelite.device.room_play_pause": "Pause / Play",
   "provider.squeezelite.device.room_playing": "{0} – {1}",
   "provider.squeezelite.device.room_quieter": "Quieter",
-  "provider.squeezelite.device.room_volume": "Volume {0}",
+  "provider.squeezelite.device.room_send": "Send the music there",
   "provider.squeezelite.device.saturday": "Saturday",
   "provider.squeezelite.device.scenes_and_scripts": "Scenes and Scripts",
   "provider.squeezelite.device.screensaver_open": "{0} is open",

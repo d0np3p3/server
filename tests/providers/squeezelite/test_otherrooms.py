@@ -79,7 +79,7 @@ async def test_with_no_other_player_a_row_says_so() -> None:
     assert _texts(answer) == ["No other players"]
 
 
-async def test_a_player_offers_to_bring_its_music_here_listen_along_and_control_it() -> None:
+async def test_a_player_offers_to_bring_and_send_music_listen_along_and_control_it() -> None:
     """Listening along is offered only to a player the device can group with."""
     kitchen = _player(
         "kitchen",
@@ -94,11 +94,16 @@ async def test_a_player_offers_to_bring_its_music_here_listen_along_and_control_
     assert _texts(answer) == [
         "Kitchen\nLucky Day",
         "Bring the music here",
+        "Send the music there",
         "Listen along",
         "Pause / Play",
-        "Louder\nVolume 40",
-        "Quieter\nVolume 40",
+        "Louder",
+        "Quieter",
     ]
+    louder = answer["item_loop"][-2]
+    assert louder["choiceStrings"] == ["40"]
+    assert louder["actions"]["do"]["choices"][0]["params"] == {"id": "kitchen", "up": 1}
+    assert louder["actions"]["do"]["nextWindow"] == "refresh"
     fetch = answer["item_loop"][1]["actions"]["go"]
     assert fetch["cmd"] == ["marooms", "fetch"]
     assert fetch["params"] == {"id": "kitchen"}
@@ -119,6 +124,7 @@ async def test_an_empty_queue_cannot_be_brought_here() -> None:
     mass = _mass(_player(OWN, "Radio"), _player("kitchen", "Kitchen"), queue_items=0)
     texts = _texts(await otherrooms.handle(mass, OWN, "player", {"id": "kitchen"}))
     assert "Bring the music here" not in texts
+    assert "Send the music there" not in texts
 
 
 async def test_bringing_the_music_here_moves_the_queue_and_plays_it() -> None:
@@ -128,6 +134,15 @@ async def test_bringing_the_music_here_moves_the_queue_and_plays_it() -> None:
     )
     assert await otherrooms.handle(mass, OWN, "fetch", {"id": "kitchen"}) == {}
     mass.player_queues.transfer_queue.assert_awaited_once_with("q-kitchen", OWN, auto_play=True)
+
+
+async def test_sending_the_music_there_moves_the_own_queue_and_plays_it() -> None:
+    """The device's queue moves to the other player."""
+    mass = _mass(_player(OWN, "Radio"), _player("kitchen", "Kitchen"))
+    assert await otherrooms.handle(mass, OWN, "send", {"id": "kitchen"}) == {}
+    mass.player_queues.transfer_queue.assert_awaited_once_with(
+        f"q-{OWN}", "kitchen", auto_play=True
+    )
 
 
 async def test_listening_along_and_stopping_group_and_ungroup_the_device() -> None:

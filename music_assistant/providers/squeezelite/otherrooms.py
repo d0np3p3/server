@@ -48,7 +48,7 @@ async def handle(
 
     :param mass: The Music Assistant instance.
     :param own_player_id: The Music Assistant player the device belongs to.
-    :param subcommand: What the device asks: items, player, fetch, join, leave, playpause or volume.
+    :param subcommand: What the device asks: items, player, fetch, send, join, leave, playpause or volume.
     :param kwargs: The parameters of the command; "id" names the other player.
     """
     if subcommand == "items":
@@ -97,7 +97,7 @@ def rooms_rows(mass: MusicAssistant, own_player_id: str) -> list[dict[str, Any]]
 
 def player_rows(mass: MusicAssistant, own_player_id: str, other: Player) -> list[dict[str, Any]]:
     """
-    Return the choices for one other player: bring its music here, listen along, and control it.
+    Return the choices for one other player: bring its music here, send ours there, listen along, and control it.
 
     :param mass: The Music Assistant instance.
     :param own_player_id: The Music Assistant player the device belongs to.
@@ -116,6 +116,9 @@ def player_rows(mass: MusicAssistant, own_player_id: str, other: Player) -> list
     queue = mass.player_queues.get_active_queue(other.player_id)
     if queue is not None and queue.items:
         rows.append(_row(devicetexts.text("device.room_fetch"), action("fetch", "nowPlaying")))
+    own_queue = mass.player_queues.get_active_queue(own_player_id)
+    if own_queue is not None and own_queue.items:
+        rows.append(_row(devicetexts.text("device.room_send"), action("send", "refresh")))
     own = mass.players.get_player(own_player_id)
     if own is not None and own.synced_to == other.player_id:
         rows.append(_row(devicetexts.text("device.room_leave"), action("leave", "parent")))
@@ -126,19 +129,8 @@ def player_rows(mass: MusicAssistant, own_player_id: str, other: Player) -> list
             _row(devicetexts.text("device.room_play_pause"), action("playpause", "refresh"))
         )
     if other.volume_level is not None:
-        volume = devicetexts.text("device.room_volume", other.volume_level)
-        rows.append(
-            _row(
-                f"{devicetexts.text('device.room_louder')}\n{volume}",
-                action("volume", "refresh", up=1),
-            )
-        )
-        rows.append(
-            _row(
-                f"{devicetexts.text('device.room_quieter')}\n{volume}",
-                action("volume", "refresh", up=0),
-            )
-        )
+        rows.append(_volume_row("device.room_louder", other, 1))
+        rows.append(_volume_row("device.room_quieter", other, 0))
     return rows
 
 
@@ -151,6 +143,12 @@ async def _run(
         if queue is None:
             return devicetexts.text("device.not_available")
         await mass.player_queues.transfer_queue(queue.queue_id, own_player_id, auto_play=True)
+        return ""
+    if subcommand == "send":
+        own_queue = mass.player_queues.get_active_queue(own_player_id)
+        if own_queue is None:
+            return devicetexts.text("device.not_available")
+        await mass.player_queues.transfer_queue(own_queue.queue_id, other.player_id, auto_play=True)
         return ""
     if subcommand == "join":
         await mass.players.cmd_group(own_player_id, other.player_id)
@@ -183,6 +181,30 @@ def _what_plays(player: Player) -> str:
     if player.powered is False:
         return devicetexts.text("device.room_off")
     return devicetexts.text("device.room_idle")
+
+
+def _volume_row(text_key: str, other: Player, up: int) -> dict[str, Any]:
+    """
+    Return a row that turns the other player louder or quieter, with its volume at the right.
+
+    The volume is the one choice of a choice row, which the device shows at the right of the text; selecting the row
+    "changes" the choice, which sends the command.
+
+    :param text_key: The text of the row.
+    :param other: The other player.
+    :param up: 1 to turn it louder, 0 quieter.
+    """
+    command = {
+        "player": 0,
+        "cmd": [COMMAND, "volume"],
+        "params": {"id": other.player_id, "up": up},
+    }
+    return {
+        "text": devicetexts.text(text_key),
+        "choiceStrings": [str(other.volume_level)],
+        "selectedIndex": 1,
+        "actions": {"do": {"choices": [command], "nextWindow": "refresh"}},
+    }
 
 
 def _row(text: str, action: dict[str, Any] | None = None) -> dict[str, Any]:

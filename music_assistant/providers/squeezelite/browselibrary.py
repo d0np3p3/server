@@ -65,6 +65,7 @@ from . import (
     devicestatus,
     devicetexts,
     haextras,
+    otherrooms,
     sleeptimer,
     sounds,
 )  # HA-EXTRAS
@@ -1796,8 +1797,12 @@ class BrowseLibraryHandler:
             menu["count"] += len(haextras_items)  # HA-EXTRAS
             browse_user_items = await browseuser.menu_items(self.mass, slim_command.player_id)
             # the Sleep entry of the Settings menu, as on Lyrion
-            menu["item_loop"] += [*browse_user_items, sleeptimer.menu_item()]
-            menu["count"] += len(browse_user_items) + 1
+            menu["item_loop"] += [
+                *browse_user_items,
+                sleeptimer.menu_item(),
+                otherrooms.menu_item(),
+            ]
+            menu["count"] += len(browse_user_items) + 2
             if self._has_alarm_clock(slim_command.player_id):
                 # a device with the AlarmSnooze applet gets the real alarm menus, not the "not supported" line
                 menu["item_loop"] = [
@@ -1895,6 +1900,14 @@ class BrowseLibraryHandler:
 
         if command == "masounds":
             return await self._handle_sounds(slim_command)
+
+        if command == otherrooms.COMMAND and slim_command.player_id and slim_command.args:
+            return await otherrooms.handle(
+                self.mass,
+                self._mass_player_id(slim_command.player_id),
+                str(slim_command.args[0]),
+                dict(slim_command.kwargs),
+            )
 
         if command == "jivefavorites" and list(slim_command.args[:1]) == ["set_preset"]:
             await self._handle_set_preset(slim_command)

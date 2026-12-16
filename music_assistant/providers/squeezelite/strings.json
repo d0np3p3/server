@@ -237,6 +237,20 @@
       "effects_traffic": "Traffic",
       "effects_wind_chime": "Wind Chime",
       "effects_wind_chime_flourish": "Wind Chime Flourish"
-    }
+    },
+    "other_rooms": "Other Rooms",
+    "room_playing": "{0} – {1}",
+    "room_paused": "Paused",
+    "room_idle": "Nothing playing",
+    "room_off": "Off",
+    "room_no_other": "No other players",
+    "room_fetch": "Bring the music here",
+    "room_join": "Listen along",
+    "room_leave": "Stop listening along",
+    "room_play_pause": "Pause / Play",
+    "room_louder": "Louder",
+    "room_quieter": "Quieter",
+    "room_volume": "Volume {0}",
+    "room_failed": "That did not work: {0}"
   }
 }

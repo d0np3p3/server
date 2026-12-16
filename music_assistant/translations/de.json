@@ -4471,6 +4471,7 @@
   "provider.squeezelite.device.sounds.effects_traffic": "Straßenverkehr",
   "provider.squeezelite.device.sounds.effects_wind_chime": "Windspiel",
   "provider.squeezelite.device.sounds.effects_wind_chime_flourish": "Windspiel-Klang",
+  "provider.squeezelite.device.screensaver_open": "{0} ist offen",
   "provider.squeezelite.device.other_rooms": "Andere Räume",
   "provider.squeezelite.device.room_playing": "{0} – {1}",
   "provider.squeezelite.device.room_paused": "Pausiert",

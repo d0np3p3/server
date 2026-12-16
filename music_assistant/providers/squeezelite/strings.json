@@ -246,6 +246,7 @@
       "effects_wind_chime": "Wind Chime",
       "effects_wind_chime_flourish": "Wind Chime Flourish"
     },
+    "screensaver_open": "{0} is open",
     "other_rooms": "Other Rooms",
     "room_playing": "{0} – {1}",
     "room_paused": "Paused",

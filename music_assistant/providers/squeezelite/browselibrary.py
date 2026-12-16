@@ -66,6 +66,7 @@ from . import (
     devicestatus,
     devicetexts,
     haextras,
+    hascreensaver,
     otherrooms,
     sleeptimer,
     sounds,
@@ -1894,6 +1895,7 @@ class BrowseLibraryHandler:
             "display": self._handle_display,
             "show": self._handle_display,
             "connect": self._handle_connect,
+            hascreensaver.COMMAND: self._handle_screensaver,
         }
         if (handler := handlers.get(command)) is not None:
             return await handler(slim_command)
@@ -3120,6 +3122,16 @@ class BrowseLibraryHandler:
                 raise NotImplementedError
             # the built-in would pause only this device and leave the rest of the group playing
             await self.mass.player_queues.pause(queue_id=queue_id)
+
+    async def _handle_screensaver(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Answer the Home Assistant Clock screensaver, which asks what to show.
+
+        :param slim_command: The command the device sent.
+        """
+        if list(slim_command.args[:1]) != ["sensors"]:
+            raise NotImplementedError
+        return await hascreensaver.reply(self.mass, str(slim_command.player_id or ""))
 
     async def _handle_connect(self, slim_command: SlimCLICommand) -> None:
         """

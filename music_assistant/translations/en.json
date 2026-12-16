@@ -3302,6 +3302,7 @@
   "provider.squeezelite.device.room_volume": "Volume {0}",
   "provider.squeezelite.device.saturday": "Saturday",
   "provider.squeezelite.device.scenes_and_scripts": "Scenes and Scripts",
+  "provider.squeezelite.device.screensaver_open": "{0} is open",
   "provider.squeezelite.device.search": "Search",
   "provider.squeezelite.device.search_all": "Search All",
   "provider.squeezelite.device.set_time": "Set Time",

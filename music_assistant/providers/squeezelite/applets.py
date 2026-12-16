@@ -47,6 +47,18 @@ APPLETS: dict[str, dict[str, str]] = {
         "creator": "Music Assistant",
         "desc": "Reports memory, signal and battery to Music Assistant.",
     },
+    # Nornode's lms-ha-screensaver, MIT license (LICENSE.txt in the zip); answered by hascreensaver.py
+    "HAScreenSaver.zip": {
+        "name": "HAScreenSaver",
+        "title": "Home Assistant Clock",
+        "version": "2.1.0",
+        "creator": "Nornode (lms-ha-screensaver, MIT license)",
+        "desc": (
+            "A screensaver with a large clock, the weather, up to four sensors, a banner for an open door or window and the "
+            "next alarm. It shows the Home Assistant entities that carry the HA Extras label, read through Music Assistant's "
+            "Home Assistant plugin. After installing, choose Home Assistant Clock in Settings > Screensavers."
+        ),
+    },
 }
 
 

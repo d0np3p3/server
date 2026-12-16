@@ -63,6 +63,7 @@ class AlarmRinger:
         sound_start: Callable[[str], Awaitable[None]] | None = None,
         sound_stop: Callable[[str], Awaitable[None]] | None = None,
         sound_keep: Callable[[str], Awaitable[None]] | None = None,
+        turned_off: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         """
         Initialize the ringer.
@@ -74,6 +75,7 @@ class AlarmRinger:
         :param sound_stop: Called with a player's id when its alarm stops being active, to stop the sound.
         :param sound_keep: Called with a player's id instead of sound_stop when the device turned its alarm off
             and asked for what plays to go on (continueAudio, the alarm popup's Dismiss and Back).
+        :param turned_off: Called with a player's id after someone turned its going-off alarm off on the device.
         """
         self.mass = mass
         self._alarm_players = alarm_players
@@ -81,6 +83,7 @@ class AlarmRinger:
         self._sound_start = sound_start
         self._sound_stop = sound_stop
         self._sound_keep = sound_keep
+        self._turned_off = turned_off
         self._rings: dict[str, Ring] = {}
         self._checked = time.time()
         self._task: asyncio.Task[None] | None = None
@@ -124,6 +127,8 @@ class AlarmRinger:
             return
         await self._on_change(player_id)
         await self._sound(self._sound_keep if keep_playing else self._sound_stop, player_id)
+        if kwargs.get("stop") is not None and ring is not None:
+            await self._sound(self._turned_off, player_id)
 
     async def tick(self, now: float) -> None:
         """

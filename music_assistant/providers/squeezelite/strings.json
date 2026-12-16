@@ -56,6 +56,14 @@
     },
     "community_firmware_installed": {
       "label": "Firmware {0}: the community firmware by Ralph Irving. Newer builds are listed in its changelog (ralph_irving.gitlab.io/lms-community-firmware); they are installed through Lyrion Music Server and its Community Firmware plugin."
+    },
+    "morning_briefing": {
+      "label": "Morning briefing after the alarm",
+      "description": "When the alarm is turned off on this device, it says the time, the weather and today's appointments. They come from the Home Assistant entities with the label \"HA Extras\": the first weather entity and every calendar. Needs Music Assistant's Home Assistant plugin and a text to speech engine."
+    },
+    "techo5_morning_briefing": {
+      "label": "Morning briefing on TECHO5 devices",
+      "description": "When the alarm of an Echo running TECHO5 is stopped, the Music Assistant player with the same name as the device says the time, the weather and today's appointments, as a Squeezebox does with its Morning briefing setting. The device needs \"Allow the device to perform Home Assistant actions\" in its ESPHome options."
     }
   },
   "manifest": {
@@ -251,6 +259,27 @@
     "room_louder": "Louder",
     "room_quieter": "Quieter",
     "room_volume": "Volume {0}",
-    "room_failed": "That did not work: {0}"
+    "room_failed": "That did not work: {0}",
+    "briefing_hello": "Good morning. It is {0}.",
+    "briefing_temperature": "Outside it is {0} degrees.",
+    "briefing_range": "Today between {0} and {1} degrees.",
+    "briefing_high": "Today up to {0} degrees.",
+    "briefing_appointments": "Today: {0}.",
+    "briefing_no_appointments": "No appointments today.",
+    "weather_clear_night": "The night is clear.",
+    "weather_cloudy": "It is cloudy.",
+    "weather_exceptional": "The weather is exceptional.",
+    "weather_fog": "It is foggy.",
+    "weather_hail": "It is hailing.",
+    "weather_lightning": "There is lightning.",
+    "weather_lightning_rainy": "There is rain and thunder.",
+    "weather_partlycloudy": "It is partly cloudy.",
+    "weather_pouring": "It is pouring.",
+    "weather_rainy": "It is raining.",
+    "weather_snowy": "It is snowing.",
+    "weather_snowy_rainy": "There is sleet.",
+    "weather_sunny": "It is sunny.",
+    "weather_windy": "It is windy.",
+    "weather_windy_variant": "It is windy and cloudy."
   }
 }

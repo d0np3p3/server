@@ -136,6 +136,20 @@ def _enabled(mass: MusicAssistant, player_id: str) -> bool:
     return bool(mass.config.get_protocol_value(player_id, CONF_EXPOSE, False))
 
 
+def home_assistant(mass: MusicAssistant) -> Any:
+    """Return Music Assistant's Home Assistant plugin, or None if it is not set up."""
+    return _hass(mass)
+
+
+async def labeled_entities(ha: Any) -> list[str] | None:
+    """
+    Return the ids of the Home Assistant entities that carry the HA Extras label, None if the label does not exist.
+
+    :param ha: Music Assistant's Home Assistant plugin.
+    """
+    return await _labeled_entities(ha)
+
+
 async def menu_items(mass: MusicAssistant, player_id: str) -> list[dict[str, Any]]:
     """
     Return the entry for the home menu.

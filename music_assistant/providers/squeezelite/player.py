@@ -36,7 +36,7 @@ from music_assistant.models.player_state import POSITION_JUMP_THRESHOLD
 from music_assistant.models.troubleshoot import PROBLEM_OUT_OF_SYNC, TroubleshootProblem
 from music_assistant.providers.sendspin.bridge_manager import evaluate_bridge_of
 
-from . import browseuser, haextras  # HA-EXTRAS
+from . import briefing, browseuser, haextras  # HA-EXTRAS
 from .browselibrary import art_ref_for_item, cover_icon
 from .constants import (
     COMMUNITY_FIRMWARE_FIRST_MAJOR,
@@ -275,6 +275,7 @@ class SqueezelitePlayer(PlayerProtocol):
             CONF_ENTRY_DISPLAY,
             CONF_ENTRY_VISUALIZATION,
             haextras.CONFIG_ENTRY,  # HA-EXTRAS
+            briefing.CONFIG_ENTRY,
             await browseuser.config_entry(self.mass, self.protocol_id),
         ]
 

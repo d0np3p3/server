@@ -18,7 +18,7 @@ from music_assistant.constants import CONF_PORT, VERBOSE_LOG_LEVEL
 from music_assistant.helpers.util import is_port_in_use
 from music_assistant.models.player_provider import PlayerProvider
 
-from . import applets, haextras, sounds  # HA-EXTRAS
+from . import applets, briefing, haextras, sounds  # HA-EXTRAS
 from .browselibrary import (
     BrowseLibraryHandler,
     handle_root_redirect,
@@ -86,6 +86,7 @@ class SqueezelitePlayerProvider(PlayerProvider):
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_SLIMPROTO_PORT,
             ),
+            briefing.TECHO5_CONFIG_ENTRY,
         )
 
     async def handle_async_init(self) -> None:
@@ -164,6 +165,12 @@ class SqueezelitePlayerProvider(PlayerProvider):
             return
         self.mass.streams.register_dynamic_route(BRIDGE_STREAM_PATH, self._serve_bridge_stream)
         self.browse_handler.start_alarm_ringer()
+        self._techo5_task = self.mass.create_task(
+            briefing.Techo5Watcher(
+                self.mass,
+                lambda: bool(self.config.get_value(briefing.CONF_TECHO5_BRIEFING, False)),
+            ).run()
+        )
         # it seems that WiiM devices do not use the json rpc port that is broadcasted
         # in the discovery info but instead they just assume that the jsonrpc endpoint
         # lives on the same server as stream URL. So we need to provide a jsonrpc.js
@@ -200,6 +207,8 @@ class SqueezelitePlayerProvider(PlayerProvider):
         if self._unsub_timeline_rate is not None:
             self._unsub_timeline_rate()
             self._unsub_timeline_rate = None
+        if (techo5_task := getattr(self, "_techo5_task", None)) is not None:
+            techo5_task.cancel()
         # Stop all Sendspin bridges
         bridge_manager = getattr(self, "bridge_manager", None)
         if bridge_manager:

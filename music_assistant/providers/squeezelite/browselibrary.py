@@ -61,6 +61,7 @@ from . import (
     alarmclock,
     alarmring,
     applets,
+    briefing,
     browseuser,
     devicestatus,
     devicetexts,
@@ -1747,7 +1748,9 @@ class BrowseLibraryHandler:
             self._alarm_sound_start,
             self._alarm_sound_stop,
             self._alarm_sound_keep,
+            self._alarm_turned_off,
         )
+        self._device_languages: dict[str, str] = {}
 
     async def __call__(self, slim_command: SlimCLICommand) -> Any:
         """Dispatch a slim command to its handler."""
@@ -1757,6 +1760,8 @@ class BrowseLibraryHandler:
         # The menus are answered in the language of the device, as on Lyrion.
         user = await browseuser.user_for_player(self.mass, slim_command.player_id)
         language = getattr(slim_command, "language", "")
+        if language and slim_command.player_id:
+            self._device_languages[str(slim_command.player_id)] = language
         async with devicetexts.speaking(self.mass, language):
             with browseuser.acting_as(user):
                 return await self._dispatch(slim_command)
@@ -2684,6 +2689,19 @@ class BrowseLibraryHandler:
             return
         # forgetting the volume from before the alarm is all: nothing is stopped or put back
         self._alarm_volume_before.pop(player_id, None)
+
+    async def _alarm_turned_off(self, player_id: str) -> None:
+        """
+        Give the morning briefing after a device's alarm was turned off, if its player setting asks for it.
+
+        :param player_id: The device whose alarm was turned off.
+        """
+        if briefing.enabled(self.mass, player_id):
+            await briefing.give(
+                self.mass,
+                self._mass_player_id(player_id),
+                self._device_languages.get(player_id, ""),
+            )
 
     async def _alarm_sound_still_playing(self, player_id: str) -> None:
         """

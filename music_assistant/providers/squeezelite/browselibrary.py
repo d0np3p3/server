@@ -30,6 +30,7 @@ Notes:
 
 import asyncio
 import base64
+import contextlib
 import dataclasses
 import inspect
 import ipaddress
@@ -67,6 +68,7 @@ from . import (
     devicetexts,
     haextras,
     hascreensaver,
+    kidsmode,
     otherrooms,
     sleeptimer,
     sounds,
@@ -253,6 +255,11 @@ def with_preset_actions(page: Any) -> Any:
 def _is_playable(actions: dict[str, Any]) -> bool:
     """Return whether the actions of a row play an item (and not, for example, open a menu)."""
     return (actions.get("play") or {}).get("cmd") == ["playlistcontrol"]
+
+
+def _closing_row(text: str, next_window: str) -> dict[str, Any]:
+    """Return a row with a message; choosing it goes on to next_window ("parent", "home")."""
+    return {"text": text, "style": "item", "actions": {"go": _no_op(next_window)}}
 
 
 def _text_list_menu(item_loop: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1794,31 +1801,7 @@ class BrowseLibraryHandler:
             player = self._slimproto.get_player(slim_command.player_id)
             if player is None:
                 raise NotImplementedError  # unknown player: let the built-in handle it
-            # The presets are not listed (see hide_presets).
-            menu = get_menu()
-            haextras_items = await haextras.menu_items(
-                self.mass, slim_command.player_id
-            )  # HA-EXTRAS
-            menu["item_loop"] += haextras_items  # HA-EXTRAS
-            menu["count"] += len(haextras_items)  # HA-EXTRAS
-            browse_user_items = await browseuser.menu_items(self.mass, slim_command.player_id)
-            # the Sleep entry of the Settings menu, as on Lyrion
-            menu["item_loop"] += [
-                *browse_user_items,
-                sleeptimer.menu_item(),
-                otherrooms.menu_item(),
-            ]
-            menu["count"] += len(browse_user_items) + 2
-            if self._has_alarm_clock(slim_command.player_id):
-                # a device with the AlarmSnooze applet gets the real alarm menus, not the "not supported" line
-                menu["item_loop"] = [
-                    row
-                    for row in menu["item_loop"]
-                    if row.get("id") not in ("settingsAlarm", "settingsAlarmNotSupported")
-                ]
-                menu["item_loop"].append(alarm_clock_item())
-                menu["count"] = len(menu["item_loop"])
-            return menu
+            return await self._home_menu(str(slim_command.player_id))
 
         if command == "jiveapplets":
             # the device's Applet Installer asks which applets this server offers
@@ -1896,6 +1879,7 @@ class BrowseLibraryHandler:
             "show": self._handle_display,
             "connect": self._handle_connect,
             hascreensaver.COMMAND: self._handle_screensaver,
+            kidsmode.COMMAND: self._handle_kids_mode,
         }
         if (handler := handlers.get(command)) is not None:
             return await handler(slim_command)
@@ -3122,6 +3106,92 @@ class BrowseLibraryHandler:
                 raise NotImplementedError
             # the built-in would pause only this device and leave the rest of the group playing
             await self.mass.player_queues.pause(queue_id=queue_id)
+
+    async def _home_menu(self, player_id: str) -> dict[str, Any]:
+        """
+        Return the home menu of a device: the full one, or the kids' menu of a device in kids mode.
+
+        :param player_id: The device the menu is for.
+        """
+        if kidsmode.enabled(self.mass, player_id):
+            items = [now_playing_item(), *kidsmode.home_items(_menu_icon("favorites"))]
+            return {"item_loop": items, "offset": 0, "count": len(items)}
+        # The presets are not listed (see hide_presets).
+        menu = get_menu()
+        haextras_items = await haextras.menu_items(self.mass, player_id)  # HA-EXTRAS
+        menu["item_loop"] += haextras_items  # HA-EXTRAS
+        menu["count"] += len(haextras_items)  # HA-EXTRAS
+        browse_user_items = await browseuser.menu_items(self.mass, player_id)
+        # the Sleep entry of the Settings menu, as on Lyrion
+        menu["item_loop"] += [
+            *browse_user_items,
+            sleeptimer.menu_item(),
+            otherrooms.menu_item(),
+            kidsmode.settings_item(),
+        ]
+        menu["count"] += len(browse_user_items) + 3
+        if self._has_alarm_clock(player_id):
+            # a device with the AlarmSnooze applet gets the real alarm menus, not the "not supported" line
+            menu["item_loop"] = [
+                row
+                for row in menu["item_loop"]
+                if row.get("id") not in ("settingsAlarm", "settingsAlarmNotSupported")
+            ]
+            menu["item_loop"].append(alarm_clock_item())
+            menu["count"] = len(menu["item_loop"])
+        return menu
+
+    async def _handle_kids_mode(self, slim_command: SlimCLICommand) -> dict[str, Any]:
+        """
+        Put a device into kids mode from its Settings, or take it out with the PIN from the Parents row.
+
+        The device's home menu is changed at once: the entries the other menu does not have are removed, the others added.
+
+        :param slim_command: The command the device sent.
+        """
+        player_id = str(slim_command.player_id or "")
+        if not player_id or not slim_command.args:
+            raise NotImplementedError
+        before = await self._home_menu(player_id)
+        message = kidsmode.switch(
+            self.mass, player_id, str(slim_command.args[0]), dict(slim_command.kwargs)
+        )
+        if message is not None:
+            return _text_list_menu([_closing_row(message, "parent")])
+        after = await self._home_menu(player_id)
+        kept = {item.get("id") for item in after["item_loop"]}
+        gone = [{"id": item["id"]} for item in before["item_loop"] if item.get("id") not in kept]
+        self._push_home_menu(player_id, gone, "remove")
+        self._push_home_menu(player_id, after["item_loop"], "add")
+        on = kidsmode.enabled(self.mass, player_id)
+        text = devicetexts.text("device.kids_mode_on" if on else "device.kids_mode_off")
+        return _text_list_menu([_closing_row(text, "home")])
+
+    def _push_home_menu(self, player_id: str, items: list[dict[str, Any]], directive: str) -> None:
+        """
+        Send a device entries to add to its home menu or to remove from it, as Lyrion does when its menus change.
+
+        :param player_id: The device.
+        :param items: The entries.
+        :param directive: "add" or "remove".
+        """
+        # the same push aioslimproto sends for changed presets, on the device's menustatus subscription
+        cli = self._slimproto.cli
+        for client in list(cli._cometd_clients.values()):
+            if client.player_id != player_id:
+                continue
+            sub = client.slim_subscriptions.get(f"/{client.client_id}/slim/menustatus/{player_id}")
+            if not sub:
+                continue
+            with contextlib.suppress(asyncio.QueueFull):
+                client.queue.put_nowait(
+                    {
+                        "channel": sub["data"]["response"],
+                        "id": sub["id"],
+                        "data": [player_id, items, directive, player_id],
+                        "ext": {"priority": sub["data"].get("priority")},
+                    }
+                )
 
     async def _handle_screensaver(self, slim_command: SlimCLICommand) -> dict[str, Any]:
         """

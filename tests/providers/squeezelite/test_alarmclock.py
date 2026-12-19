@@ -432,6 +432,8 @@ async def test_the_status_of_a_radio_carries_its_next_alarm_and_a_squeezelite_pl
 ) -> None:
     """The device takes the time of its next alarm from the status it polls."""
     monkeypatch.setattr(ac, "now_local", lambda: NOW)
+    # aioslimproto takes only an alarm in the future of the real clock
+    monkeypatch.setattr("aioslimproto.client.time.time", NOW.timestamp)
     stored: dict[Any, Any] = {}
     _book_with(ac.Alarm("a", 12 * HOUR)).save(_mass(stored), "p1")
     for model, expected in (("baby", "set"), ("squeezelite", None)):
@@ -449,6 +451,8 @@ async def test_the_next_alarm_is_handed_to_the_player_connection(
 ) -> None:
     """The status then carries it, and aioslimproto keeps it in each status it sends and keeps it through a reconnect."""
     monkeypatch.setattr(ac, "now_local", lambda: NOW)
+    # aioslimproto takes only an alarm in the future of the real clock
+    monkeypatch.setattr("aioslimproto.client.time.time", NOW.timestamp)
     stored: dict[Any, Any] = {}
     _book_with(ac.Alarm("a", 12 * HOUR)).save(_mass(stored), "p1")
     handler = _handler("baby", stored)
@@ -470,6 +474,24 @@ async def test_a_cleared_alarm_is_cleared_on_the_player_connection() -> None:
     assert ac.hand_to_player(client, {"alarm_state": "none", "alarm_version": 2, "alarm_next": 0})
     assert client.alarm is None
     assert client.alarm_fields()["alarm_state"] == "none"
+
+
+async def test_an_alarm_whose_time_has_passed_stays_with_the_provider() -> None:
+    """An alarm in the past is refused by aioslimproto, so its fields go into the status as they are."""
+    client = SlimClient(MagicMock(), MagicMock(), lambda *_args: None)
+    fields = {
+        "alarm_state": "set",
+        "alarm_version": 2,
+        "alarm_next": 1_000,
+        "alarm_next2": 1_000,
+        "alarm_repeat": 0,
+        "alarm_days": "1111111",
+        "alarm_snooze_seconds": 540,
+        "alarm_timeout_seconds": 3600,
+    }
+
+    assert not ac.hand_to_player(client, fields)
+    assert client.alarm is None
 
 
 async def test_an_alarm_going_off_stays_with_the_provider() -> None:

@@ -279,13 +279,18 @@ def hand_to_player(client: SlimClient, fields: dict[str, Any]) -> bool:
     state = fields.get("alarm_state")
     if state == "set":
         if client.alarm != fields:
-            client.set_alarm(
-                next_at=int(fields["alarm_next2"]),
-                repeat=bool(fields["alarm_repeat"]),
-                days=str(fields["alarm_days"]),
-                snooze_seconds=int(fields["alarm_snooze_seconds"]),
-                timeout_seconds=int(fields["alarm_timeout_seconds"]),
-            )
+            try:
+                client.set_alarm(
+                    next_at=int(fields["alarm_next2"]),
+                    repeat=bool(fields["alarm_repeat"]),
+                    days=str(fields["alarm_days"]),
+                    snooze_seconds=int(fields["alarm_snooze_seconds"]),
+                    timeout_seconds=int(fields["alarm_timeout_seconds"]),
+                )
+            except ValueError:
+                # aioslimproto takes no alarm whose time has passed (the minute it rings):
+                # the fields then go into the status as they are
+                return False
         return True
     if state == "none":
         if client.alarm is not None:

@@ -1232,3 +1232,12 @@ async def test_a_path_that_is_not_a_sound_plays_nothing() -> None:
     handler = _sounds_handler()
     await handler._dispatch(_cmd("masounds", "play", path="../../etc/passwd"))
     handler.provider.slimproto.get_player(PLAYER).play_url.assert_not_called()
+
+
+async def test_a_sound_is_not_played_while_the_web_port_is_off() -> None:
+    """With the JSON-RPC port at 0 nothing serves the sounds: the queue is left playing."""
+    handler = _sounds_handler()
+    handler.cli.cli_port_json = None
+    await handler._dispatch(_cmd("masounds", "play", path="natural/river.mp3"))
+    handler.provider.slimproto.get_player(PLAYER).play_url.assert_not_called()
+    handler.mass.players.cmd_stop.assert_not_called()

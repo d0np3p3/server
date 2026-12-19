@@ -506,7 +506,7 @@ def _queue_option_rows(params: dict[str, Any]) -> list[dict[str, Any]]:
 
 # The length each library list really has, keyed by the list and kept with the library_count() it was measured against; see
 # _library_page() for why the count can not be used as it is.
-_LIST_TOTALS: dict[tuple[str, bool, tuple[Any, ...]], tuple[int, int]] = {}
+_LIST_TOTALS: dict[tuple[str, str, bool, tuple[Any, ...]], tuple[int, int]] = {}
 
 
 async def _library_page(
@@ -552,7 +552,14 @@ async def _library_page(
         total = len(items)
     else:
         counted = await controller.library_count(favorite_only=favorite_only, **filters)
-        key = (type(controller).__name__, favorite_only, tuple(sorted(filters.items())))
+        # the list is that of the user the player browses as (their favorites and providers)
+        user = get_current_user()
+        key = (
+            type(controller).__name__,
+            user.user_id if user else "",
+            favorite_only,
+            tuple(sorted(filters.items())),
+        )
         if (known := _LIST_TOTALS.get(key)) is None or known[0] != counted:
             # Why the list is measured instead of trusting library_count(): Music Assistant's count includes rows its own
             # listing leaves out (apparently items that are only matched to another provider and are in no provider's

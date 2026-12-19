@@ -74,16 +74,18 @@ async def test_the_artists_list_is_a_home_menu_of_artist_rows() -> None:
     ("user", "expected"),
     [
         (None, {}),
-        (SimpleNamespace(preferences={}), {}),
+        (SimpleNamespace(user_id="u1", preferences={}), {}),
         (
             SimpleNamespace(
-                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": False}}
+                user_id="u1",
+                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": False}},
             ),
             {},
         ),
         (
             SimpleNamespace(
-                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}}
+                user_id="u1",
+                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}},
             ),
             {"album_artists_only": True},
         ),
@@ -109,7 +111,8 @@ async def test_an_artists_search_ignores_the_album_artists_filter(
 ) -> None:
     """A search finds artists that are on no album too, and keeps its own title."""
     user = SimpleNamespace(
-        preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}}
+        user_id="u1",
+        preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}},
     )
     monkeypatch.setattr(bl, "get_current_user", lambda: user)
     artists = _Controller([_item("Band")])
@@ -141,6 +144,26 @@ async def test_every_page_reports_the_same_length_for_as_long_as_the_count_is_th
     assert (
         len([c for c in artists.calls if c.get("summary") is True]) == 2
     )  # a new count measures again
+
+
+async def test_each_user_has_the_length_of_their_own_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two users with the same count can have lists of different lengths: each is measured."""
+    lengths = {"u1": 3, "u2": 5}
+    current = ["u1"]
+    monkeypatch.setattr(
+        bl, "get_current_user", lambda: SimpleNamespace(user_id=current[0], preferences={})
+    )
+
+    class _PerUser(_Controller):
+        async def library_items(self, **kwargs: Any) -> list[Any]:
+            self.calls.append(kwargs)
+            items = [_item(f"A{i}", i) for i in range(lengths[current[0]])]
+            return items[kwargs["offset"] : kwargs["offset"] + kwargs["limit"]]
+
+    albums = _PerUser([], count=7)
+    assert (await bl.get_artists(_mass(artists=albums), index=0, quantity=2))["count"] == 3
+    current[0] = "u2"
+    assert (await bl.get_artists(_mass(artists=albums), index=0, quantity=2))["count"] == 5
 
 
 async def test_a_search_or_favorite_filter_reaches_the_controller() -> None:

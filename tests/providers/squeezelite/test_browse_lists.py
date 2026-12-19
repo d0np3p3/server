@@ -421,14 +421,42 @@ async def test_favorites_fetch_only_the_types_a_window_touches() -> None:
     page = await bl.get_favorites_all(mass, KWARGS, index=1, quantity=3)
     assert page["count"] == 9
     assert page["offset"] == 1
-    artist_call = next(c for c in mass.music.artists.calls if "limit" in c)
-    album_call = next(c for c in mass.music.albums.calls if "limit" in c)
+
+    def fetches(name: str) -> list[dict[str, Any]]:
+        """Return the page fetches of a type, without the listing that measures its length."""
+        return [c for c in getattr(mass.music, name).calls if "limit" in c and not c["summary"]]
+
+    artist_call = fetches("artists")[0]
+    album_call = fetches("albums")[0]
     assert (artist_call["offset"], artist_call["limit"]) == (1, 1)
     assert (album_call["offset"], album_call["limit"]) == (0, 2)
     assert artist_call["favorite"] is True
     for name in ("tracks", "playlists", "audiobooks", "podcasts", "radio"):
-        assert not [c for c in getattr(mass.music, name).calls if "limit" in c]
+        assert not fetches(name)
     assert all("actions" in row for row in page["item_loop"])
+
+
+async def test_favorites_use_the_length_of_each_types_own_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A count larger than the list, or one the user's filter cuts down, does not shift the rows."""
+    user = SimpleNamespace(
+        user_id="u1",
+        preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}},
+    )
+    monkeypatch.setattr(bl, "get_current_user", lambda: user)
+    mass = _favorites_mass(artists=2, albums=1)
+    # library_count() says 5 artists, the (album artists only) list has 2
+    mass.music.artists.count = 5
+    page = await bl.get_favorites_all(mass, KWARGS)
+    assert page["count"] == 3
+    assert [row["text"].split("\n")[0] for row in page["item_loop"]] == [
+        "artists0",
+        "artists1",
+        "albums0",
+    ]
+    measured = [c for c in mass.music.artists.calls if c.get("summary") is True]
+    assert measured[0]["album_artists_only"] is True
 
 
 async def test_favorites_without_a_quantity_start_at_the_index() -> None:

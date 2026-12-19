@@ -128,8 +128,8 @@ async def _recommended_rows(mass: MusicAssistant) -> list[dict[str, Any]]:
             continue
         text = str(row.name)
         source = mass.get_provider(row.provider) if row.provider != "library" else None
-        if source is not None and getattr(source, "name", ""):
-            text = f"{text}\n{source.name}"
+        if source is not None and (source_name := str(source.name or "")):
+            text = f"{text}\n{source_name}"
         rows.append(
             _go_row(
                 text,

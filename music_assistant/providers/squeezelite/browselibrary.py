@@ -2255,6 +2255,10 @@ class BrowseLibraryHandler:
         """
         if (client := self._slimproto.get_player(player_id)) is None:
             return
+        if (web_port := self._slimproto.cli.cli_port_json) is None:
+            # the sounds are served on the web port, which is switched off (port 0)
+            logger.warning("Sound %s not played: the JSON-RPC port of the provider is off", path)
+            return
         # a queue that is playing is stopped first: it would take the device's switch to the sound for a
         # lost stream and restart where it played, replacing the sound. A device that plays the queue
         # of another player's group leaves that group instead, so the others play on.
@@ -2263,9 +2267,7 @@ class BrowseLibraryHandler:
         if control is not None and control[0] != mass_player_id:
             await self.mass.players.cmd_ungroup(mass_player_id)
         await self.mass.players.cmd_stop(mass_player_id)
-        url = sounds.sound_url(
-            self._slimproto.ip_address, self._slimproto.cli.cli_port_json, path, loop
-        )
+        url = sounds.sound_url(self._slimproto.ip_address, web_port, path, loop)
         metadata = cast("Any", {"title": sounds.sound_title(path)})
         await client.play_url(url, mime_type="audio/mpeg", metadata=metadata)
 

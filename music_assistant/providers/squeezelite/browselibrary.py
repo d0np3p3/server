@@ -1720,6 +1720,7 @@ def get_menu(index: int = 0, quantity: int = 100) -> dict[str, Any]:
     """Return the home menu: the Now Playing shortcut, the My Music node with Music Services, and the alarm entry."""
     item_loop = [
         now_playing_item(),
+        servicebrowse.recommended_item(),
         *my_music_node(),
         servicebrowse.menu_item(),
         *alarm_not_supported(),
@@ -1951,7 +1952,7 @@ class BrowseLibraryHandler:
             # The Search home item: a category menu whose entries re-enter with the same search term
             # and their own mode.
             return _search_category_menu(search or "")
-        if mode in (servicebrowse.MODE_FOLDER, servicebrowse.MODE_ITEM, servicebrowse.MODE_SEARCH):
+        if mode in servicebrowse.MODES:
             return await servicebrowse.listing(self.mass, mode, kwargs, index, quantity)
         if mode == "search_all":
             return await get_search_all(self.mass, search or "", kwargs, index, quantity)

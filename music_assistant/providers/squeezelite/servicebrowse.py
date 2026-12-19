@@ -1,11 +1,14 @@
 """
-Music Services: browsing the music services (Tidal, Apple Music, a radio service, the files) from the device.
+Music Services and Recommended: browsing the music services (Tidal, Apple Music, a radio service, the files) from the device.
 
 The menus follow Music Assistant's own Browse, the tree its web interface shows: each service's folders come from
 mass.music.browse(), which uses the service's own endpoints, through its throttler and cache. An album, playlist, artist or
 podcast opens with the service's endpoint for its tracks, albums or episodes, and a service's Search uses Music Assistant's
 search on that service only. Nothing walks a service's catalogue; each listing is one page of at most PAGE_LIMIT rows. Playing
 goes through playlistcontrol with the item's uri, as a radio station or a playlist track of the library does.
+
+Recommended lists the rows of Music Assistant's home page (recently played, new albums, the services' mixes), each opened
+through the same Browse under discover://. The row names are the ones the services give, in English.
 """
 
 from __future__ import annotations
@@ -28,6 +31,10 @@ LOGGER = logging.getLogger(__name__)
 MODE_FOLDER = "service"
 MODE_ITEM = "service_item"
 MODE_SEARCH = "service_search"
+MODE_RECOMMENDED = "recommended"
+MODES = (MODE_FOLDER, MODE_ITEM, MODE_SEARCH, MODE_RECOMMENDED)
+# the browse scheme of Music Assistant's recommendation rows
+DISCOVER_SCHEME = "discover"
 # the most rows one listing shows
 PAGE_LIMIT = 500
 SEARCH_LIMIT = 10
@@ -53,6 +60,23 @@ def menu_item() -> dict[str, Any]:
     }
 
 
+def recommended_item() -> dict[str, Any]:
+    """Return the Recommended entry of the home menu."""
+    return {
+        "node": "home",
+        "id": "maRecommended",
+        "text": devicetexts.text("device.recommended"),
+        "homeMenuText": devicetexts.text("device.recommended"),
+        "weight": 12,
+        "actions": {
+            "go": {
+                "cmd": ["browselibrary", "items"],
+                "params": {"menu": 1, "mode": MODE_RECOMMENDED},
+            }
+        },
+    }
+
+
 async def listing(
     mass: MusicAssistant, mode: str, kwargs: dict[str, Any], index: int, quantity: int | None
 ) -> dict[str, Any]:
@@ -60,7 +84,7 @@ async def listing(
     Answer a browselibrary request of the Music Services menus.
 
     :param mass: The Music Assistant instance.
-    :param mode: MODE_FOLDER, MODE_ITEM or MODE_SEARCH.
+    :param mode: One of MODES.
     :param kwargs: The request's parameters: "path" for a folder, "uri" for an item, "provider" and "search" for a search.
     :param index: Offset of the first row asked for.
     :param quantity: Number of rows asked for, or None for all.
@@ -68,6 +92,8 @@ async def listing(
     try:
         if mode == MODE_FOLDER:
             rows = await _folder_rows(mass, str(kwargs.get("path") or "root"))
+        elif mode == MODE_RECOMMENDED:
+            rows = await _recommended_rows(mass)
         elif mode == MODE_ITEM:
             rows = await _item_rows(mass, str(kwargs.get("uri", "")))
         else:
@@ -92,6 +118,24 @@ async def _folder_rows(mass: MusicAssistant, path: str) -> list[dict[str, Any]]:
     entries = await mass.music.browse(path, limit=PAGE_LIMIT)
     rows = [_search_row(path)] if _is_searchable_service_root(mass, path) else []
     rows.extend(row for entry in entries if (row := _entry_row(entry)) is not None)
+    return rows
+
+
+async def _recommended_rows(mass: MusicAssistant) -> list[dict[str, Any]]:
+    rows = []
+    for row in await mass.music.recommendations.get_recommendations():
+        if not row.enabled_by_default:
+            continue
+        text = str(row.name)
+        source = mass.get_provider(row.provider) if row.provider != "library" else None
+        if source is not None and getattr(source, "name", ""):
+            text = f"{text}\n{source.name}"
+        rows.append(
+            _go_row(
+                text,
+                {"mode": MODE_FOLDER, "path": f"{DISCOVER_SCHEME}://{row.provider}/{row.item_id}"},
+            )
+        )
     return rows
 
 

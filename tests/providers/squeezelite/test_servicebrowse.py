@@ -136,3 +136,29 @@ async def test_the_rows_are_paged() -> None:
     answer = await servicebrowse.listing(mass, servicebrowse.MODE_FOLDER, {"path": "t://a"}, 2, 2)
     assert answer["count"] == 5
     assert _texts(answer) == ["F2", "F3"]
+
+
+async def test_recommended_lists_the_rows_of_the_home_page() -> None:
+    """Each enabled row opens through the discover browse; a service's row names the service."""
+    mass = _mass()
+    mass.get_provider.return_value = SimpleNamespace(name="Tidal", supported_features=set())
+    mass.music.recommendations.get_recommendations = AsyncMock(
+        return_value=[
+            SimpleNamespace(
+                provider="library",
+                item_id="recent",
+                name="Recently played",
+                enabled_by_default=True,
+            ),
+            SimpleNamespace(
+                provider="tidal--1", item_id="mix", name="My Mix", enabled_by_default=True
+            ),
+            SimpleNamespace(
+                provider="library", item_id="random", name="Random", enabled_by_default=False
+            ),
+        ]
+    )
+    answer = await servicebrowse.listing(mass, servicebrowse.MODE_RECOMMENDED, {}, 0, None)
+    assert _texts(answer) == ["Recently played", "My Mix\nTidal"]
+    params = answer["item_loop"][1]["actions"]["go"]["params"]
+    assert params == {"menu": 1, "mode": "service", "path": "discover://tidal--1/mix"}

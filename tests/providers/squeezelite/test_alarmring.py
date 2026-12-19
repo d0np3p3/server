@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import zoneinfo
@@ -361,3 +362,35 @@ async def test_a_plain_stop_still_stops_the_sound(monkeypatch: pytest.MonkeyPatc
     await ringer.on_device_message("p1", {"stop": "1", "continueAudio": "0"})
     stop.assert_awaited_once_with("p1")
     keep.assert_not_awaited()
+
+
+async def test_a_push_that_fails_does_not_keep_the_sound_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The alarm sound starts even when telling the device of the alarm raises."""
+    start = AsyncMock()
+    ringer, on_change, _ = _setup(monkeypatch, [_alarm()], sound=(start, AsyncMock()))
+    on_change.side_effect = RuntimeError("client gone")
+    await ringer.tick(BEFORE)
+    await ringer.tick(DUE)
+    assert ringer.ring_of("p1").state == "active"
+    start.assert_awaited_once_with("p1")
+
+
+async def test_a_failing_check_does_not_end_the_ringer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tick that raises is logged, and the ringer goes on checking."""
+    ringer, _, _ = _setup(monkeypatch, [_alarm()])
+    ticks: list[float] = []
+
+    async def tick(now: float) -> None:
+        ticks.append(now)
+        if len(ticks) == 1:
+            raise IndexError("bad alarm")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(ringer, "tick", tick)
+    monkeypatch.setattr(ar, "asyncio", SimpleNamespace(sleep=AsyncMock()))
+
+    with pytest.raises(asyncio.CancelledError):
+        await ringer._run()
+    assert len(ticks) == 2

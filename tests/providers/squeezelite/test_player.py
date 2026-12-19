@@ -286,6 +286,8 @@ async def test_a_stream_gets_the_whole_tracks_duration_also_after_a_seek(
         (MediaType.TRACK, "9", True, "music/42/cover.jpg"),
         # an episode has no library album, so it is identified by its uri
         (MediaType.PODCAST_EPISODE, "3", False, None),
+        # a radio station of a provider has no library id: identified by its uri too
+        (MediaType.RADIO, "6f1c-a2b3", False, None),
     ],
 )
 async def test_presets_get_an_icon_for_every_kind_of_item(

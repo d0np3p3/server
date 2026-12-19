@@ -1110,6 +1110,27 @@ async def test_a_held_preset_button_on_now_playing_saves_the_queue_item() -> Non
     player.set_preset.assert_awaited_once_with(1, "library://radio/7")
 
 
+async def test_a_held_preset_button_on_a_queue_row_saves_the_queue_item() -> None:
+    """A queue row carries the provider id of a track not in the library: its queue item is saved."""
+    handler = _preset_handler()
+    handler.mass.player_queues.get_active_queue.return_value = SimpleNamespace(
+        queue_id=PLAYER, current_item=None
+    )
+    track = SimpleNamespace(uri="spotify://track/4uLU6hMC")
+    handler.mass.player_queues.items.return_value = [SimpleNamespace(media_item=track)]
+    command = _cmd("jivefavorites", "set_preset", key=3, track_id="4uLU6hMC", playlist_index=5)
+    await handler._dispatch(command)
+    player = handler.mass.players.get_protocol.return_value
+    player.set_preset.assert_awaited_once_with(3, "spotify://track/4uLU6hMC")
+
+
+async def test_a_row_with_a_provider_id_is_not_saved_as_a_library_item() -> None:
+    """Only a numeric id is a library id: anything else would save a preset that never plays."""
+    handler = _preset_handler()
+    await handler._dispatch(_cmd("jivefavorites", "set_preset", key=3, track_id="4uLU6hMC"))
+    handler.mass.players.get_protocol.return_value.set_preset.assert_not_called()
+
+
 @pytest.mark.parametrize("key", [0, 7])
 async def test_a_preset_the_device_has_no_button_for_is_not_saved(key: int) -> None:
     """A Radio has six presets; key 0 is the tenth."""

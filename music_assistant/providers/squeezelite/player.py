@@ -692,9 +692,11 @@ class SqueezelitePlayer(PlayerProtocol):
                     # /imageproxy/ path that does not exist). Other kinds of item (a track, a
                     # podcast episode) are identified like the rows of the browse lists.
                     prefix = PRESET_ICON_PREFIX.get(media_item.media_type)
+                    # the short "<type>-<id>" form names a library id; an item of a provider
+                    # (its id a path, an address or a uuid) is named by its uri instead
                     art_ref = (
                         f"{prefix}{media_item.item_id}"
-                        if prefix is not None
+                        if prefix is not None and str(media_item.item_id).isdigit()
                         else art_ref_for_item(media_item)
                     )
                     preset_items.append(

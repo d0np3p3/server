@@ -2223,10 +2223,12 @@ class BrowseLibraryHandler:
         """
         if (uri := kwargs.get("uri")) is not None:
             return str(uri)
-        for key, kind in PRESET_ITEM_KEYS:
-            if (item_id := kwargs.get(key)) is not None:
-                return f"library://{kind}/{item_id}"
+        # a queue row also carries the id of its track, which is the provider's own id for a track
+        # that is not in the library: the queue item is the one to save
         if (index := kwargs.get("playlist_index")) is None:
+            for key, kind in PRESET_ITEM_KEYS:
+                if (item_id := kwargs.get(key)) is not None and str(item_id).isdigit():
+                    return f"library://{kind}/{item_id}"
             return None
         if (
             queue := self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))

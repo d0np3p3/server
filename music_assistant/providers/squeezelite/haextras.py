@@ -549,6 +549,8 @@ async def handle(mass: MusicAssistant, slim_command: SlimCLICommand) -> dict[str
 
 _CAMERA_ENTITY = re.compile(r"^camera\.[a-z0-9_]+$")
 CAMERA_MAX_BYTES = 10 * 1024 * 1024
+# the largest icon size served: the icon files are 256 pixels
+ICON_MAX_SIZE = 512
 
 
 async def _camera_frame(ha: Any, entity: str) -> bytes:
@@ -565,15 +567,25 @@ async def _camera_frame(ha: Any, entity: str) -> bytes:
     async with session.get(
         f"{ha_url}/api/camera_proxy/{entity}", headers=headers, timeout=aiohttp.ClientTimeout(30)
     ) as reply:
-        reply.raise_for_status()
-        if not reply.content_type.startswith("image/"):
-            raise ValueError(f"{entity} did not answer with an image")
-        frame = bytearray()
-        while chunk := await reply.content.read(64 * 1024):
-            frame.extend(chunk)
-            if len(frame) > CAMERA_MAX_BYTES:
-                raise ValueError(f"{entity} sent too large a frame")
-        return bytes(frame)
+        return await _read_picture(reply, entity)
+
+
+async def _read_picture(reply: aiohttp.ClientResponse, source: str) -> bytes:
+    """
+    Return the picture of a reply, refusing one that is no image or larger than CAMERA_MAX_BYTES.
+
+    :param reply: The open reply.
+    :param source: What sent it, for the error message.
+    """
+    reply.raise_for_status()
+    if not reply.content_type.startswith("image/"):
+        raise ValueError(f"{source} did not answer with an image")
+    frame = bytearray()
+    while chunk := await reply.content.read(64 * 1024):
+        frame.extend(chunk)
+        if len(frame) > CAMERA_MAX_BYTES:
+            raise ValueError(f"{source} sent too large a picture")
+    return bytes(frame)
 
 
 _NAME = re.compile(r"^(?P<key>[0-9a-f]+)(?:_(?P<w>\d+)x(?P<h>\d+)(?:_[mcf])?)?\.jpg$")
@@ -601,8 +613,7 @@ def routes(
                 async with mass.http_session.get(
                     address, timeout=aiohttp.ClientTimeout(60)
                 ) as reply:
-                    reply.raise_for_status()
-                    frame = await reply.read()
+                    frame = await _read_picture(reply, entry[0])
             else:
                 frame = await _camera_frame(ha, entry[0])
         except Exception as err:  # the camera, dashboard picture or Home Assistant is not answering
@@ -618,8 +629,9 @@ def routes(
         match = _ICON_NAME.match(request.match_info["name"])
         if match is None or not (ICON_DIR / f"{match['base']}.png").is_file():
             raise web.HTTPNotFound
-        size = int(match["w"] or 0), int(match["h"] or 0)
-        body = _icon_picture(match["base"], *size)
+        # a device asks for its tile size; a larger one would only cost memory
+        size = min(int(match["w"] or 0), ICON_MAX_SIZE), min(int(match["h"] or 0), ICON_MAX_SIZE)
+        body = await asyncio.to_thread(_icon_picture, match["base"], *size)
         return web.Response(
             body=body, content_type="image/png", headers={"Cache-Control": "max-age=86400"}
         )

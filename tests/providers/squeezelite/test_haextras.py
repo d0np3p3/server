@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 from types import SimpleNamespace
-from typing import Any, Self
+from typing import Any, Self, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from PIL import Image
 
 from music_assistant.providers.squeezelite import haextras
 
@@ -195,3 +197,50 @@ async def test_the_menu_entry_is_an_app_listed_under_my_apps(
     (entry,) = await haextras.menu_items(_mass(enabled=True, ha=MagicMock()), "p")
     assert (entry["node"], entry["isApp"]) == ("home", 1)
     assert entry["actions"]["go"]["cmd"] == ["haextras", "items"]
+
+
+async def test_an_icon_is_served_no_larger_than_the_cap() -> None:
+    """A device asking for a huge icon gets it at ICON_MAX_SIZE, not a giant picture."""
+    icon = haextras.routes(MagicMock())["/haextras/icons/{name}"]
+    request = MagicMock(match_info={"name": "fan_60000x60000.png"})
+
+    reply = await icon(request)
+
+    with Image.open(io.BytesIO(reply.body)) as picture:
+        assert picture.size == (haextras.ICON_MAX_SIZE, haextras.ICON_MAX_SIZE)
+
+
+class _ChunkReply:
+    """An aiohttp reply that sends chunks of a picture."""
+
+    def __init__(self, chunks: list[bytes], content_type: str = "image/png") -> None:
+        self.content_type = content_type
+        self._chunks = chunks
+        self.content = self
+
+    def raise_for_status(self) -> None:
+        """Answer as a successful reply."""
+
+    async def read(self, _size: int) -> bytes:
+        """Return the next chunk, b"" at the end."""
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+async def test_a_picture_larger_than_the_limit_is_refused() -> None:
+    """A dashboard or camera picture is read in chunks and refused beyond CAMERA_MAX_BYTES."""
+    chunk = b"x" * (1024 * 1024)
+    reply = _ChunkReply([chunk] * 11)
+
+    with pytest.raises(ValueError, match="too large"):
+        await haextras._read_picture(cast("Any", reply), "sensor.dashboard")
+
+
+async def test_a_reply_that_is_no_picture_is_refused() -> None:
+    """A dashboard address that answers with a page instead of a picture is refused."""
+    with pytest.raises(ValueError, match="did not answer with an image"):
+        await haextras._read_picture(cast("Any", _ChunkReply([b"<html>"], "text/html")), "sensor.x")
+
+
+async def test_a_picture_within_the_limit_is_returned_whole() -> None:
+    """The chunks of a picture are joined."""
+    assert await haextras._read_picture(cast("Any", _ChunkReply([b"ab", b"cd"])), "x") == b"abcd"

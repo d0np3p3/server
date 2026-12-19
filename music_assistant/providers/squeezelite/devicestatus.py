@@ -79,7 +79,7 @@ class DeviceReports:
                 continue
             try:
                 converted = convert(float(values[key]))
-            except TypeError, ValueError:
+            except TypeError, ValueError, OverflowError:
                 continue
             if converted is not None:
                 fields[field] = converted

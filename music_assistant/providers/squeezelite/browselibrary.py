@@ -1590,6 +1590,7 @@ def my_music_node() -> list[dict[str, Any]]:
             "id": "myMusicSearch",
             "text": devicetexts.text("device.search"),
             "homeMenuText": devicetexts.text("device.search"),
+            "icon": _menu_icon("ma_search"),
             "weight": 80,
             "input": {"len": 3},
             "actions": {
@@ -3871,7 +3872,7 @@ def _resolve_static_icon_path(filename: str) -> Path | None:
         ext = m.group("ext") or ".png"
         suffix = f"_{m.group('w')}x{m.group('h')}_{m.group('mode')}"
     else:
-        base, ext, suffix = filename, (Path(filename).suffix or ".png"), ""
+        base, ext, suffix = Path(filename).stem, (Path(filename).suffix or ".png"), ""
     for candidate_name in (f"{base}{suffix}{ext}", f"{base}{ext}"):
         candidate = (STATIC_DIR / candidate_name).resolve()
         if candidate.is_file() and STATIC_DIR in candidate.parents:

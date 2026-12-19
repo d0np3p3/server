@@ -151,6 +151,7 @@ async def menu_items(mass: MusicAssistant, player_id: str) -> list[dict[str, Any
             "node": "advancedSettings",
             "id": "settingsBrowseUser",
             "text": devicetexts.text("device.browse_as", who),
+            "icon": "html/images/ma_browseas.png",
             "weight": 200,  # after the built-in rows, next to the platform and build lines
             "isANode": 1,
             # a text list, not the tiles a node opens by default

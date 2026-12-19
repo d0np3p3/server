@@ -47,6 +47,11 @@ PICTURE_PREFIX = "pic-"
 PICTURE_LIMIT = 5000
 _pictures: OrderedDict[str, tuple[str, str]] = OrderedDict()
 # what a row opens instead of playing
+# menu icons in static/ (Material Design Icons, see static/ma_icons_LICENSE.txt)
+ICON_MUSIC_SERVICES = "html/images/ma_musicservices.png"
+ICON_RECOMMENDED = "html/images/ma_recommended.png"
+ICON_SEARCH = "html/images/ma_search.png"
+ICON_PLAY_ALL = "html/images/ma_playall.png"
 CONTAINERS = (MediaType.ALBUM, MediaType.PLAYLIST, MediaType.ARTIST, MediaType.PODCAST)
 
 
@@ -57,6 +62,7 @@ def menu_item() -> dict[str, Any]:
         "id": "myMusicServices",
         "text": devicetexts.text("device.music_services"),
         "homeMenuText": devicetexts.text("device.music_services"),
+        "icon": ICON_MUSIC_SERVICES,
         "weight": 85,
         "actions": {
             "go": {
@@ -74,6 +80,7 @@ def recommended_item() -> dict[str, Any]:
         "id": "maRecommended",
         "text": devicetexts.text("device.recommended"),
         "homeMenuText": devicetexts.text("device.recommended"),
+        "icon": ICON_RECOMMENDED,
         "weight": 12,
         "actions": {
             "go": {
@@ -139,12 +146,10 @@ async def _recommended_rows(mass: MusicAssistant) -> list[dict[str, Any]]:
         source = mass.get_provider(row.provider) if row.provider != "library" else None
         if source is not None and (source_name := str(source.name or "")):
             text = f"{text}\n{source_name}"
-        rows.append(
-            _go_row(
-                text,
-                {"mode": MODE_FOLDER, "path": f"{DISCOVER_SCHEME}://{row.provider}/{row.item_id}"},
-            )
+        go_row = _go_row(
+            text, {"mode": MODE_FOLDER, "path": f"{DISCOVER_SCHEME}://{row.provider}/{row.item_id}"}
         )
+        rows.append({**go_row, "icon": ICON_RECOMMENDED})
     return rows
 
 
@@ -255,6 +260,7 @@ def _search_row(path: str) -> dict[str, Any]:
     """Return the row that searches the service at the top of path."""
     return {
         "text": devicetexts.text("device.search"),
+        "icon": ICON_SEARCH,
         "input": {"len": SEARCH_MIN_LENGTH},
         "actions": {
             "go": {
@@ -292,6 +298,7 @@ def _play_row(text: str, uri: str) -> dict[str, Any]:
     add.pop("nextWindow")
     return {
         "text": text,
+        "icon": ICON_PLAY_ALL,
         "type": "audio",
         "actions": {"go": control("load"), "play": control("load"), "add": add, "add-hold": add},
     }

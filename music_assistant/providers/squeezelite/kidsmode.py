@@ -23,6 +23,8 @@ COMMAND = "makids"
 CONF_KIDS_MODE = "kids_mode"
 CONF_KIDS_PIN = "kids_mode_pin"
 PIN_LENGTH = 4
+ICON_PARENTS = "html/images/ma_kidsparents.png"
+ICON_KIDS_MODE = "html/images/ma_kidsmode.png"
 CONFIG_ENTRIES = (
     ConfigEntry(
         key=CONF_KIDS_MODE,
@@ -74,6 +76,7 @@ def home_items(favorites_icon: str) -> list[dict[str, Any]]:
             "node": "home",
             "id": "maKidsParents",
             "text": devicetexts.text("device.kids_parents"),
+            "icon": ICON_PARENTS,
             "weight": 1000,
             "input": {"len": PIN_LENGTH, "allowedChars": "0123456789", "_kbType": "numeric"},
             "actions": {
@@ -93,6 +96,7 @@ def settings_item() -> dict[str, Any]:
         "node": "settings",
         "id": "maKidsModeOn",
         "text": devicetexts.text("device.kids_mode"),
+        "icon": ICON_KIDS_MODE,
         "weight": 66,
         "actions": {"go": {"player": 0, "cmd": [COMMAND, "lock"]}},
     }

@@ -139,6 +139,7 @@ def menu_item() -> dict[str, Any]:
     """Return the Sleep entry of the device's Settings menu, where Lyrion lists it."""
     return {
         "text": devicetexts.text("device.sleep"),
+        "icon": "html/images/ma_sleep.png",
         "id": "settingsSleep",
         "node": "settings",
         "weight": 65,

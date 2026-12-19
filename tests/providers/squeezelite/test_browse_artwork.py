@@ -569,3 +569,40 @@ async def test_a_failed_queue_item_picture_with_no_station_is_a_failed_fetch() -
     mass.player_queues.get = MagicMock(return_value=_item(is_dynamic=False, sources=[]))
     mass.metadata.get_thumbnail.side_effect = OSError("down")
     assert await bl._real_art(mass, bl.queue_item_art_ref("q", "i"), 100) == (None, True)
+
+
+async def test_a_slow_queue_item_and_station_picture_give_a_placeholder_not_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the station's picture is slow too, the placeholder is served, not an error."""
+    monkeypatch.setattr(bl, "_QUEUE_ART_WAIT", 0.01)
+    own = _image(ImageType.THUMB, "https://x/own.jpg", remote=True)
+    station = _image(ImageType.THUMB, "https://x/station.jpg", remote=True)
+    mass = _station_mass(own, station)
+
+    async def thumbnail(_path: str, **_: Any) -> bytes:
+        await asyncio.sleep(0.2)
+        return b"LATE"
+
+    mass.metadata.get_thumbnail = AsyncMock(side_effect=thumbnail)
+    mass.metadata.get_image_url = MagicMock(side_effect=lambda image, **_: image.path)
+    assert await bl._real_art(mass, bl.queue_item_art_ref("q", "i"), 100) == (None, True)
+
+
+async def test_a_stand_in_picture_on_a_bare_path_is_not_kept() -> None:
+    """The bare-id route sends a station's stand-in picture with no-store, as handle_icon does."""
+    own = _image(ImageType.THUMB, "https://x/own.jpg", remote=True)
+    station = _image(ImageType.THUMB, "https://x/station.jpg", remote=True)
+    mass = _station_mass(own, station)
+
+    async def thumbnail(path: str, **_: Any) -> bytes:
+        if path == "https://x/own.jpg":
+            raise OSError("down")
+        return b"STATION"
+
+    mass.metadata.get_thumbnail = AsyncMock(side_effect=thumbnail)
+    mass.metadata.get_image_url = MagicMock(side_effect=lambda image, **_: image.path)
+    _, handle_unmatched = _routes(mass)
+    response = await handle_unmatched(_request("/" + bl.queue_item_art_ref("q", "i")))
+    assert response.body == b"STATION"
+    assert response.headers["Cache-Control"] == "no-store"

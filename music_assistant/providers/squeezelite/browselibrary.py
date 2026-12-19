@@ -4170,7 +4170,12 @@ async def _queue_item_art(mass: MusicAssistant, icon_id: str, size: int) -> byte
         if not queue_item_id or station is None or station is image:
             raise _ArtFetchFailed from None
     # the item's own picture is not to be had now: show the station's, which the device must not keep
-    raise _StandInArt(await _picture_within(mass, station, size, _QUEUE_ART_WAIT)) from None
+    try:
+        stand_in = await _picture_within(mass, station, size, _QUEUE_ART_WAIT)
+    except TimeoutError:
+        # the station's picture is slow too: the placeholder, which the device must not keep either
+        raise _ArtFetchFailed from None
+    raise _StandInArt(stand_in)
 
 
 async def _picture_within(mass: MusicAssistant, image: Any, size: int, seconds: float) -> bytes:
@@ -4336,10 +4341,11 @@ def make_icon_routes(
             size = _requested_cover_size(request.path)
             real, temporary = await _real_art(mass, bare, size)
             if real is not None:
+                # a stand-in picture must not be kept by the device, as in handle_icon
                 return web.Response(
                     body=real,
                     content_type="image/jpeg",
-                    headers={"Cache-Control": "max-age=86400"},
+                    headers={"Cache-Control": "no-store" if temporary else "max-age=86400"},
                 )
             if bare.startswith("artist-"):
                 fallback = _artist_no_art_response(request.path, temporary=temporary)

@@ -523,7 +523,7 @@ def _queue_option_rows(params: dict[str, Any]) -> list[dict[str, Any]]:
 
 # The length each library list really has, keyed by the list and kept with the library_count() it was measured against; see
 # _library_page() for why the count can not be used as it is.
-_LIST_TOTALS: dict[tuple[str, bool, tuple[Any, ...]], tuple[int, int]] = {}
+_LIST_TOTALS: dict[tuple[str, str, bool, tuple[Any, ...]], tuple[int, int]] = {}
 
 
 async def _library_page(
@@ -568,32 +568,9 @@ async def _library_page(
         # than `limit` is undercounted.
         total = len(items)
     else:
-        counted = await controller.library_count(favorite_only=favorite_only, **filters)
-        key = (type(controller).__name__, favorite_only, tuple(sorted(filters.items())))
-        if (known := _LIST_TOTALS.get(key)) is None or known[0] != counted:
-            # Why the list is measured instead of trusting library_count(): Music Assistant's count includes rows its own
-            # listing leaves out (apparently items that are only matched to another provider and are in no provider's
-            # library), so the count is larger than the number of rows the list returns, and the gap changes as background
-            # tasks add and remove those rows.
-            #
-            # That breaks the devices. They load a list in chunks of 200 rows, and every chunk's reply carries "count". If a
-            # later chunk reports a different count than the first, the device throws its copy of the list away ("store
-            # invalid, different count" in the JiveLite log) and starts over, and it can end up never re-fetching the first
-            # chunk. The result is a list of blank rows at the start, or an endless refetch loop with a blank screen. Telling
-            # the device the count only on the last, short page is not enough, because the first chunks were already sent
-            # with the larger count.
-            #
-            # So the real length is measured once with a slim listing, remembered with the count it belongs to, and sent on
-            # every page. A new count means the library changed, so it is measured again.
-            listed = await controller.library_items(
-                limit=counted + 1,
-                offset=0,
-                summary=True,
-                favorite=True if favorite_only else None,
-                **filters,
-            )
-            known = _LIST_TOTALS[key] = (counted, len(listed))
-        total = known[1]
+        key, counted, total = await _list_total(
+            controller, favorite_only=favorite_only, filters=filters
+        )
         if items and len(items) < limit and index + len(items) != total:
             # the list changed since it was counted: its end is where this page stops
             total = index + len(items)
@@ -608,6 +585,51 @@ async def _library_page(
         "base": {"actions": base_actions},
         "item_loop": rows_for(items, index),
     }
+
+
+async def _list_total(
+    controller: Any, *, favorite_only: bool, filters: dict[str, Any]
+) -> tuple[tuple[str, str, bool, tuple[Any, ...]], int, int]:
+    """
+    Return the key of a library list, its count and the length its listing really has.
+
+    :param controller: The media controller of the list.
+    :param favorite_only: Only favorites are listed.
+    :param filters: The filters of the list.
+    """
+    counted = await controller.library_count(favorite_only=favorite_only, **filters)
+    # the list is that of the user the player browses as (their favorites and providers)
+    user = get_current_user()
+    key = (
+        type(controller).__name__,
+        user.user_id if user else "",
+        favorite_only,
+        tuple(sorted(filters.items())),
+    )
+    if (known := _LIST_TOTALS.get(key)) is None or known[0] != counted:
+        # Why the list is measured instead of trusting library_count(): Music Assistant's count includes rows its own
+        # listing leaves out (apparently items that are only matched to another provider and are in no provider's
+        # library), so the count is larger than the number of rows the list returns, and the gap changes as background
+        # tasks add and remove those rows.
+        #
+        # That breaks the devices. They load a list in chunks of 200 rows, and every chunk's reply carries "count". If a
+        # later chunk reports a different count than the first, the device throws its copy of the list away ("store
+        # invalid, different count" in the JiveLite log) and starts over, and it can end up never re-fetching the first
+        # chunk. The result is a list of blank rows at the start, or an endless refetch loop with a blank screen. Telling
+        # the device the count only on the last, short page is not enough, because the first chunks were already sent
+        # with the larger count.
+        #
+        # So the real length is measured once with a slim listing, remembered with the count it belongs to, and sent on
+        # every page. A new count means the library changed, so it is measured again.
+        listed = await controller.library_items(
+            limit=counted + 1,
+            offset=0,
+            summary=True,
+            favorite=True if favorite_only else None,
+            **filters,
+        )
+        known = _LIST_TOTALS[key] = (counted, len(listed))
+    return key, counted, known[1]
 
 
 def _rows(
@@ -1265,7 +1287,8 @@ async def get_favorites_all(
     :param quantity: Number of rows asked for, or None for all.
     """
     # Unlike search it paginates over the whole combined set, since favorites can be a large curated
-    # set: library_count(favorite_only=True) gives an exact count per type, which defines a virtual
+    # set: the length of each type's own favorites list (measured as _library_page measures it, with
+    # the same filters, since library_count() can be larger than the list) defines a virtual
     # combined range; the requested window is intersected with each type's slice and only the
     # overlapping types are fetched, concurrently (usually one type, sometimes two at a boundary).
     # Rows are built as in search, with the same per-row _standalone_actions.
@@ -1276,55 +1299,55 @@ async def get_favorites_all(
     type_plan: list[
         tuple[
             str,
-            Awaitable[int],
+            Awaitable[tuple[Any, int, int]],
             Callable[[int, int], Awaitable[dict[str, Any]]],
             dict[str, Any],
         ]
     ] = [
         (
             "artists",
-            mass.music.artists.library_count(favorite_only=True),
+            _list_total(mass.music.artists, favorite_only=True, filters=_artists_filters()),
             lambda idx, qty: get_artists(mass, idx, qty, None, favorite_only=True),
             ARTIST_LIST_BASE_ACTIONS,
         ),
         (
             "albums",
-            mass.music.albums.library_count(favorite_only=True),
+            _list_total(mass.music.albums, favorite_only=True, filters={}),
             lambda idx, qty: get_albums(mass, None, kwargs, idx, qty, None, favorite_only=True),
             albums_base_actions(kwargs),
         ),
         (
             "tracks",
-            mass.music.tracks.library_count(favorite_only=True),
+            _list_total(mass.music.tracks, favorite_only=True, filters={}),
             lambda idx, qty: get_all_tracks(mass, kwargs, idx, qty, None, favorite_only=True),
             tracks_base_actions(kwargs),
         ),
         (
             "playlists",
-            mass.music.playlists.library_count(favorite_only=True),
+            _list_total(mass.music.playlists, favorite_only=True, filters={}),
             lambda idx, qty: get_playlists(mass, kwargs, idx, qty, None, favorite_only=True),
             playlists_base_actions(kwargs),
         ),
         (
             "audiobooks",
-            mass.music.audiobooks.library_count(favorite_only=True),
+            _list_total(mass.music.audiobooks, favorite_only=True, filters={}),
             lambda idx, qty: get_audiobooks(mass, kwargs, idx, qty, None, favorite_only=True),
             tracks_base_actions(kwargs),
         ),
         (
             "podcasts",
-            mass.music.podcasts.library_count(favorite_only=True),
+            _list_total(mass.music.podcasts, favorite_only=True, filters={}),
             lambda idx, qty: get_podcasts(mass, kwargs, idx, qty, None, favorite_only=True),
             podcasts_base_actions(kwargs),
         ),
         (
             "radio",
-            mass.music.radio.library_count(favorite_only=True),
+            _list_total(mass.music.radio, favorite_only=True, filters={}),
             lambda idx, qty: get_radio_stations(mass, kwargs, idx, qty, None, favorite_only=True),
             tracks_base_actions(kwargs),
         ),
     ]
-    counts = await asyncio.gather(*(entry[1] for entry in type_plan))
+    counts = [length for _, _, length in await asyncio.gather(*(entry[1] for entry in type_plan))]
     total = sum(counts)
 
     # Intersect the requested [index, end) window with each type's slice of the combined range.

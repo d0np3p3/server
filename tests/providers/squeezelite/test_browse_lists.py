@@ -74,16 +74,18 @@ async def test_the_artists_list_is_a_home_menu_of_artist_rows() -> None:
     ("user", "expected"),
     [
         (None, {}),
-        (SimpleNamespace(preferences={}), {}),
+        (SimpleNamespace(user_id="u1", preferences={}), {}),
         (
             SimpleNamespace(
-                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": False}}
+                user_id="u1",
+                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": False}},
             ),
             {},
         ),
         (
             SimpleNamespace(
-                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}}
+                user_id="u1",
+                preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}},
             ),
             {"album_artists_only": True},
         ),
@@ -109,7 +111,8 @@ async def test_an_artists_search_ignores_the_album_artists_filter(
 ) -> None:
     """A search finds artists that are on no album too, and keeps its own title."""
     user = SimpleNamespace(
-        preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}}
+        user_id="u1",
+        preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}},
     )
     monkeypatch.setattr(bl, "get_current_user", lambda: user)
     artists = _Controller([_item("Band")])
@@ -141,6 +144,26 @@ async def test_every_page_reports_the_same_length_for_as_long_as_the_count_is_th
     assert (
         len([c for c in artists.calls if c.get("summary") is True]) == 2
     )  # a new count measures again
+
+
+async def test_each_user_has_the_length_of_their_own_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two users with the same count can have lists of different lengths: each is measured."""
+    lengths = {"u1": 3, "u2": 5}
+    current = ["u1"]
+    monkeypatch.setattr(
+        bl, "get_current_user", lambda: SimpleNamespace(user_id=current[0], preferences={})
+    )
+
+    class _PerUser(_Controller):
+        async def library_items(self, **kwargs: Any) -> list[Any]:
+            self.calls.append(kwargs)
+            items = [_item(f"A{i}", i) for i in range(lengths[current[0]])]
+            return items[kwargs["offset"] : kwargs["offset"] + kwargs["limit"]]
+
+    albums = _PerUser([], count=7)
+    assert (await bl.get_artists(_mass(artists=albums), index=0, quantity=2))["count"] == 3
+    current[0] = "u2"
+    assert (await bl.get_artists(_mass(artists=albums), index=0, quantity=2))["count"] == 5
 
 
 async def test_a_search_or_favorite_filter_reaches_the_controller() -> None:
@@ -398,14 +421,42 @@ async def test_favorites_fetch_only_the_types_a_window_touches() -> None:
     page = await bl.get_favorites_all(mass, KWARGS, index=1, quantity=3)
     assert page["count"] == 9
     assert page["offset"] == 1
-    artist_call = next(c for c in mass.music.artists.calls if "limit" in c)
-    album_call = next(c for c in mass.music.albums.calls if "limit" in c)
+
+    def fetches(name: str) -> list[dict[str, Any]]:
+        """Return the page fetches of a type, without the listing that measures its length."""
+        return [c for c in getattr(mass.music, name).calls if "limit" in c and not c["summary"]]
+
+    artist_call = fetches("artists")[0]
+    album_call = fetches("albums")[0]
     assert (artist_call["offset"], artist_call["limit"]) == (1, 1)
     assert (album_call["offset"], album_call["limit"]) == (0, 2)
     assert artist_call["favorite"] is True
     for name in ("tracks", "playlists", "audiobooks", "podcasts", "radio"):
-        assert not [c for c in getattr(mass.music, name).calls if "limit" in c]
+        assert not fetches(name)
     assert all("actions" in row for row in page["item_loop"])
+
+
+async def test_favorites_use_the_length_of_each_types_own_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A count larger than the list, or one the user's filter cuts down, does not shift the rows."""
+    user = SimpleNamespace(
+        user_id="u1",
+        preferences={"itemsListing.libraryartists.artists": {"albumArtistsFilter": True}},
+    )
+    monkeypatch.setattr(bl, "get_current_user", lambda: user)
+    mass = _favorites_mass(artists=2, albums=1)
+    # library_count() says 5 artists, the (album artists only) list has 2
+    mass.music.artists.count = 5
+    page = await bl.get_favorites_all(mass, KWARGS)
+    assert page["count"] == 3
+    assert [row["text"].split("\n")[0] for row in page["item_loop"]] == [
+        "artists0",
+        "artists1",
+        "albums0",
+    ]
+    measured = [c for c in mass.music.artists.calls if c.get("summary") is True]
+    assert measured[0]["album_artists_only"] is True
 
 
 async def test_favorites_without_a_quantity_start_at_the_index() -> None:

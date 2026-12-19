@@ -185,14 +185,17 @@ class SqueezelitePlayer(PlayerProtocol):
         if queue := self._active_queue():
             self._report_repeat_shuffle(queue)
 
-    def on_queue_updated(self, queue_id: str) -> None:
+    def on_queue_updated(self, queue_id: str) -> bool:
         """
         Report repeat and shuffle to the client when the queue the player plays changes.
 
         :param queue_id: The id of the queue that changed.
+        :returns: Whether the player plays that queue.
         """
         if (queue := self._active_queue()) and queue.queue_id == queue_id:
             self._report_repeat_shuffle(queue)
+            return True
+        return False
 
     async def on_remove(self) -> None:
         """Handle logic when the protocol is removed for good."""

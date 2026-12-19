@@ -238,11 +238,11 @@ async def test_the_client_shows_repeat_and_shuffle_of_its_queue(scenario: Scenar
 
     await scenario.mass.player_queues.set_repeat(queue_id, RepeatMode.ALL)
     await scenario.mass.player_queues.set_shuffle(queue_id, True)
-    amp.on_queue_updated(queue_id)
+    assert amp.on_queue_updated(queue_id)
 
     assert client.extra_data == {"playlist repeat": 2, "playlist shuffle": 1}
     client.signal_update.assert_called_once_with()
     # the same values again, or a change of another queue, leave the client alone
     amp.on_queue_updated(queue_id)
-    amp.on_queue_updated("another_queue")
+    assert not amp.on_queue_updated("another_queue")
     client.signal_update.assert_called_once_with()

@@ -326,12 +326,18 @@ class SqueezelitePlayerProvider(PlayerProvider):
         """
         if (queue_id := event.object_id) is None:
             return
-        for protocol in self.protocols:
-            cast("SqueezelitePlayer", protocol).on_queue_updated(queue_id)
+        # the queue id is that of the Music Assistant player (or of the group leader), which is
+        # not the id of the player's client: each client that plays the queue is pushed
+        playing = [
+            protocol.protocol_id
+            for protocol in self.protocols
+            if cast("SqueezelitePlayer", protocol).on_queue_updated(queue_id)
+        ]
         if self.mass.closing or not self.slimproto:
             return
-        # the same update the command handlers in browselibrary.py push
-        self.mass.create_task(self.browse_handler._push_queue_update(queue_id))
+        for protocol_id in playing:
+            # the same update the command handlers in browselibrary.py push
+            self.mass.create_task(self.browse_handler._push_queue_update(protocol_id))
 
     async def _serve_bridge_stream(self, request: web.Request) -> web.StreamResponse:
         """Serve the stream of a Sendspin bridge to its player."""

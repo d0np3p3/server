@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aioslimproto.cli import SlimCLICommand
 from aioslimproto.models import PlayerState
+from music_assistant_models.enums import ProtocolRole
 from music_assistant_models.errors import MusicAssistantError
 
 from music_assistant.providers.squeezelite import browselibrary as bl
@@ -598,3 +599,40 @@ async def test_a_mode_pause_keeps_its_value() -> None:
     handler.mass.player_queues.play.assert_not_awaited()
     await handler._handle_mode(_cli_command("mode", "pause", "1"))
     handler.mass.player_queues.pause.assert_awaited_once_with(queue_id="leader")
+
+
+def _routed_by_the_provider(handler: Any, *, role: Any, bridge_target: str | None) -> None:
+    """Give the handler a device of that protocol role, playing for a bridge or not."""
+    handler.provider.get_protocol = lambda _id: SimpleNamespace(role=role)
+    handler.provider.bridge_manager = SimpleNamespace(
+        get_transport_command_target=lambda _id: bridge_target
+    )
+
+
+@pytest.mark.parametrize(
+    ("role", "bridge_target"),
+    [(ProtocolRole.AUDIO, None), (ProtocolRole.NATIVE, "leader")],
+    ids=["protocol-only device", "plays for its Sendspin bridge"],
+)
+@pytest.mark.parametrize("command", ["play", "pause", "stop"])
+async def test_the_provider_routes_play_pause_and_stop_of_such_a_device(
+    role: Any, bridge_target: str | None, command: str
+) -> None:
+    """A group stop must not stop the group of a WiiM that switched source, nor bypass its bridge."""
+    handler, _cli, _player = _handler(PlayerState.PLAYING)
+    _grouped(handler, queue_id="leader")
+    _routed_by_the_provider(handler, role=role, bridge_target=bridge_target)
+    with pytest.raises(NotImplementedError):
+        await getattr(handler, f"_handle_{command}")(_cli_command(command))
+    handler.mass.player_queues.stop.assert_not_awaited()
+    handler.mass.player_queues.play.assert_not_awaited()
+    handler.mass.player_queues.pause.assert_not_awaited()
+
+
+async def test_a_native_device_without_a_bridge_stays_with_the_browse_handler() -> None:
+    """An ordinary Squeezebox in a group still stops its whole group here."""
+    handler, _cli, _player = _handler(PlayerState.PLAYING)
+    _grouped(handler, queue_id="leader")
+    _routed_by_the_provider(handler, role=ProtocolRole.NATIVE, bridge_target=None)
+    await handler._handle_stop(_cli_command("stop"))
+    handler.mass.player_queues.stop.assert_awaited_once_with(queue_id="leader")

@@ -50,7 +50,13 @@ from aiohttp import web
 # built in player.py.
 from aioslimproto.cli import menu_item_from_media_details, playlist_item_from_media_details
 from aioslimproto.models import EventType, MediaDetails, PlayerState, SlimEvent
-from music_assistant_models.enums import ImageType, MediaType, PlaybackState, QueueOption
+from music_assistant_models.enums import (
+    ImageType,
+    MediaType,
+    PlaybackState,
+    ProtocolRole,
+    QueueOption,
+)
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
@@ -2884,6 +2890,8 @@ class BrowseLibraryHandler:
         player_id = slim_command.player_id
         if not player_id or self._slimproto.get_player(player_id) is None:
             raise NotImplementedError
+        if self._transport_is_the_providers(player_id):
+            raise NotImplementedError
         if (control := self._control_queue(player_id)) is None:
             raise NotImplementedError
         await self.mass.player_queues.play(queue_id=control[0])
@@ -2903,7 +2911,9 @@ class BrowseLibraryHandler:
         # date cannot invert it.
         player_id = slim_command.player_id
         player = self._slimproto.get_player(player_id) if player_id else None
-        if player is None or (control := self._control_queue(player_id)) is None:
+        if player is None or self._transport_is_the_providers(player_id):
+            raise NotImplementedError
+        if (control := self._control_queue(player_id)) is None:
             raise NotImplementedError
         queue_id, in_group = control
         playing = player.state == PlayerState.PLAYING
@@ -2930,6 +2940,8 @@ class BrowseLibraryHandler:
         """
         player_id = slim_command.player_id
         if not player_id or self._slimproto.get_player(player_id) is None:
+            raise NotImplementedError
+        if self._transport_is_the_providers(player_id):
             raise NotImplementedError
         control = self._control_queue(player_id)
         if control is None or not control[1]:
@@ -3015,6 +3027,22 @@ class BrowseLibraryHandler:
         :param player_id: The id the device reports, the id of its squeezelite protocol.
         """
         return self.mass.players.get_player_id_of_protocol(player_id) or player_id
+
+    def _transport_is_the_providers(self, player_id: str) -> bool:
+        """
+        Return whether play, pause and stop of the device are left to the provider's own routing.
+
+        A protocol-only device (its stop only stops the device and its Sendspin bridge) and a device
+        that plays for its Sendspin bridge (its commands act on the bridge's group leader) are
+        routed by the provider's _handle_cli_command.
+
+        :param player_id: The device the command came from.
+        """
+        if (protocol := self.provider.get_protocol(player_id)) is None:
+            return False
+        if protocol.role == ProtocolRole.AUDIO:
+            return True
+        return self.provider.bridge_manager.get_transport_command_target(player_id) is not None
 
     def _control_queue(self, player_id: str) -> tuple[str, bool] | None:
         """

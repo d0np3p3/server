@@ -439,6 +439,7 @@ def test_the_home_menu_has_now_playing_my_music_and_the_alarm_entry() -> None:
         "podcasts",
         "radio",
         "search",
+        "service",
         "favorites",
     }
 

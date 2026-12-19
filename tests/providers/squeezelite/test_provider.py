@@ -37,10 +37,18 @@ def _browse_provider(*, closing: bool = False) -> MagicMock:
 
 
 def test_a_queue_change_from_anywhere_refreshes_the_devices_queue_view() -> None:
-    """A change made in the app pushes the queue view of the clients again."""
+    """A change made in the app pushes the queue view of each client that plays the queue."""
     provider = _browse_provider()
-    SqueezelitePlayerProvider._on_queue_updated(provider, MagicMock(object_id="p1"))
-    provider.browse_handler._push_queue_update.assert_called_once_with("p1")
+    playing = MagicMock(protocol_id="aa:bb:cc:dd:ee:ff")
+    playing.on_queue_updated.return_value = True
+    other = MagicMock(protocol_id="11:22:33:44:55:66")
+    other.on_queue_updated.return_value = False
+    provider.protocols = [playing, other]
+
+    # the queue id is the Music Assistant player's, not the client's
+    SqueezelitePlayerProvider._on_queue_updated(provider, MagicMock(object_id="up1234"))
+
+    provider.browse_handler._push_queue_update.assert_called_once_with("aa:bb:cc:dd:ee:ff")
     provider.mass.create_task.assert_called_once_with("refresh")
 
 
@@ -50,6 +58,9 @@ def test_a_queue_change_is_ignored_when_there_is_nothing_to_push_to(case: str) -
     provider = _browse_provider(closing=case == "closing")
     if case == "no server":
         provider.slimproto = None
+    playing = MagicMock(protocol_id="p1")
+    playing.on_queue_updated.return_value = True
+    provider.protocols = [playing]
     event = MagicMock(object_id=None if case == "no id" else "p1")
     SqueezelitePlayerProvider._on_queue_updated(provider, event)
     provider.mass.create_task.assert_not_called()

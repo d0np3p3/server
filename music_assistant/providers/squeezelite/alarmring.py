@@ -168,7 +168,11 @@ class AlarmRinger:
                 changed.append(player_id)
                 started.append(player_id)
         for player_id in changed:
-            await self._on_change(player_id)
+            try:
+                await self._on_change(player_id)
+            except Exception:
+                # one device that cannot be told must not keep the sounds of the others back
+                LOGGER.warning("The alarm state of %s was not pushed", player_id, exc_info=True)
         for player_id in stopped:
             await self._sound(self._sound_stop, player_id)
         for player_id in started:
@@ -177,7 +181,12 @@ class AlarmRinger:
     async def _run(self) -> None:
         while True:
             await asyncio.sleep(TICK_SECONDS)
-            await self.tick(time.time())
+            try:
+                await self.tick(time.time())
+            except Exception:
+                # one bad tick (a stored alarm that cannot be read, say) must not end the
+                # ringer of every device until the provider reloads
+                LOGGER.exception("The alarm check failed")
 
     @staticmethod
     async def _sound(action: Callable[[str], Awaitable[None]] | None, player_id: str) -> None:

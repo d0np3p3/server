@@ -162,3 +162,32 @@ async def test_recommended_lists_the_rows_of_the_home_page() -> None:
     assert _texts(answer) == ["Recently played", "My Mix\nTidal"]
     params = answer["item_loop"][1]["actions"]["go"]["params"]
     assert params == {"menu": 1, "mode": "service", "path": "discover://tidal--1/mix"}
+
+
+async def test_a_listed_item_gets_its_picture_and_only_listed_pictures_are_served(
+    monkeypatch: Any,
+) -> None:
+    """The picture comes with the listing; the icon route serves it, and nothing it did not list."""
+    from music_assistant_models.enums import ImageType  # noqa: PLC0415
+    from music_assistant_models.media_items import MediaItemImage  # noqa: PLC0415
+
+    from music_assistant.providers.squeezelite import browselibrary as bl  # noqa: PLC0415
+
+    image = MediaItemImage(type=ImageType.THUMB, path="https://img/7.jpg", provider="tidal--1")
+    album = _item("Lucky Day", MediaType.ALBUM, "tidal--1://album/7")
+    album.image = image
+    mass = _mass([album])
+    mass.metadata.get_image_url.return_value = "https://img/7.jpg"
+    answer = await servicebrowse.listing(
+        mass, servicebrowse.MODE_FOLDER, {"path": "t://new"}, 0, None
+    )
+    assert answer["window"]["windowStyle"] == "icon_list"
+    icon = answer["item_loop"][0]["icon"]
+    key = icon.split("/")[1]
+    assert icon == f"music/{key}/cover.jpg"
+
+    thumbnail = AsyncMock(return_value=b"jpeg")
+    monkeypatch.setattr(bl, "_thumbnail", thumbnail)
+    assert await bl._real_art(mass, key, 100) == (b"jpeg", False)
+    thumbnail.assert_awaited_once_with(mass, "https://img/7.jpg", 100, "tidal--1")
+    assert await bl._real_art(mass, "pic-unknown", 100) == (None, True)

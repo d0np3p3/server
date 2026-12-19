@@ -13,10 +13,12 @@ through the same Browse under discover://. The row names are the ones the servic
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
-from music_assistant_models.enums import MediaType, ProviderFeature
+from music_assistant_models.enums import ImageType, MediaType, ProviderFeature
 from music_assistant_models.media_items import BrowseFolder
 
 from music_assistant.helpers.uri import parse_uri
@@ -39,6 +41,11 @@ DISCOVER_SCHEME = "discover"
 PAGE_LIMIT = 500
 SEARCH_LIMIT = 10
 SEARCH_MIN_LENGTH = 2
+# the pictures of the listed items, by the key in their icon path: only pictures listed here are served, and the oldest
+# go first; after a restart a device asks again and gets the placeholder until the listing is opened once more
+PICTURE_PREFIX = "pic-"
+PICTURE_LIMIT = 5000
+_pictures: OrderedDict[str, tuple[str, str]] = OrderedDict()
 # what a row opens instead of playing
 CONTAINERS = (MediaType.ALBUM, MediaType.PLAYLIST, MediaType.ARTIST, MediaType.PODCAST)
 
@@ -109,7 +116,9 @@ async def listing(
     return {
         "count": len(rows),
         "offset": index,
-        "window": {"windowStyle": "text_list"},
+        "window": {
+            "windowStyle": "icon_list" if any("icon" in row for row in rows) else "text_list"
+        },
         "item_loop": rows[index:end],
     }
 
@@ -117,7 +126,7 @@ async def listing(
 async def _folder_rows(mass: MusicAssistant, path: str) -> list[dict[str, Any]]:
     entries = await mass.music.browse(path, limit=PAGE_LIMIT)
     rows = [_search_row(path)] if _is_searchable_service_root(mass, path) else []
-    rows.extend(row for entry in entries if (row := _entry_row(entry)) is not None)
+    rows.extend(row for entry in entries if (row := _entry_row(mass, entry)) is not None)
     return rows
 
 
@@ -154,7 +163,7 @@ async def _item_rows(mass: MusicAssistant, uri: str) -> list[dict[str, Any]]:
     rows = []
     if media_type in (MediaType.ALBUM, MediaType.PLAYLIST):
         rows.append(_play_row(devicetexts.text("device.play_all"), uri))
-    rows.extend(row for child in children if (row := _entry_row(child)) is not None)
+    rows.extend(row for child in children if (row := _entry_row(mass, child)) is not None)
     return rows
 
 
@@ -171,7 +180,7 @@ async def _search_rows(mass: MusicAssistant, provider: str, search: str) -> list
         *results.podcasts,
         *results.audiobooks,
     ]
-    return [row for item in found if (row := _entry_row(item)) is not None]
+    return [row for item in found if (row := _entry_row(mass, item)) is not None]
 
 
 def _is_searchable_service_root(mass: MusicAssistant, path: str) -> bool:
@@ -187,22 +196,59 @@ def _is_searchable_service_root(mass: MusicAssistant, path: str) -> bool:
     )
 
 
-def _entry_row(entry: Any) -> dict[str, Any] | None:
+def picture(key: str) -> tuple[str, str] | None:
+    """
+    Return the address and provider of a listed item's picture, None for a key this server did not hand out.
+
+    :param key: The key from the icon path, e.g. "pic-3f2a...".
+    """
+    return _pictures.get(key)
+
+
+def _picture_icon(mass: MusicAssistant, entry: Any) -> str | None:
+    """Return the icon path of an entry's picture, None when it has none."""
+    images = list(getattr(getattr(entry, "metadata", None), "images", None) or [])
+    if (image := getattr(entry, "image", None)) is not None:
+        images.append(image)
+    chosen = next((image for image in images if image.type == ImageType.THUMB), None)
+    if chosen is None:
+        return None
+    address = mass.metadata.get_image_url(chosen, prefer_proxy=not chosen.remotely_accessible)
+    if not address:
+        return None
+    digest = hashlib.sha1(
+        f"{chosen.provider}|{address}".encode(), usedforsecurity=False
+    ).hexdigest()
+    key = f"{PICTURE_PREFIX}{digest[:24]}"
+    _pictures[key] = (address, str(chosen.provider))
+    _pictures.move_to_end(key)
+    while len(_pictures) > PICTURE_LIMIT:
+        _pictures.popitem(last=False)
+    # the same "music/<id>/cover.jpg" path as the library's covers (see browselibrary.cover_icon)
+    return f"music/{key}/cover.jpg"
+
+
+def _entry_row(mass: MusicAssistant, entry: Any) -> dict[str, Any] | None:
     """Return the row of a folder or a media item; None for the entry that leads back up, as the device has Back."""
     name = str(getattr(entry, "name", "") or "")
     if isinstance(entry, BrowseFolder):
         if name == ".." or not entry.path:
             return None
-        return _go_row(name, {"mode": MODE_FOLDER, "path": entry.path})
-    uri = getattr(entry, "uri", None)
-    if not uri:
-        return None
-    text = name
-    if artist := getattr(entry, "artist_str", ""):
-        text = f"{name}\n{artist}"
-    if getattr(entry, "media_type", None) in CONTAINERS:
-        return _go_row(text, {"mode": MODE_ITEM, "uri": uri})
-    return _play_row(text, uri)
+        row = _go_row(name, {"mode": MODE_FOLDER, "path": entry.path})
+    else:
+        uri = getattr(entry, "uri", None)
+        if not uri:
+            return None
+        text = name
+        if artist := getattr(entry, "artist_str", ""):
+            text = f"{name}\n{artist}"
+        if getattr(entry, "media_type", None) in CONTAINERS:
+            row = _go_row(text, {"mode": MODE_ITEM, "uri": uri})
+        else:
+            row = _play_row(text, uri)
+    if icon := _picture_icon(mass, entry):
+        row["icon"] = icon
+    return row
 
 
 def _search_row(path: str) -> dict[str, Any]:

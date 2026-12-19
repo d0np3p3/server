@@ -4048,6 +4048,12 @@ async def _fetch_real_item_art(mass: MusicAssistant, icon_id: str, size: int) ->
     item: Any
     if icon_id.startswith("queue-"):
         return await _queue_item_art(mass, icon_id, size)
+    if icon_id.startswith(servicebrowse.PICTURE_PREFIX):
+        # a picture of Music Services or Recommended, listed with its item (see servicebrowse)
+        if (listed := servicebrowse.picture(icon_id)) is None:
+            # not listed since the last restart: the device must not keep the placeholder
+            raise _ArtFetchFailed
+        return await _thumbnail(mass, listed[0], size, listed[1])
     if icon_id.startswith("uri-"):
         # An item identified by its uri (podcast episodes, items without a library id).
         encoded = icon_id[len("uri-") :]

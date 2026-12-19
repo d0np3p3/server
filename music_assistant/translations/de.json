@@ -4473,6 +4473,7 @@
   "provider.squeezelite.device.sounds.effects_wind_chime_flourish": "Windspiel-Klang",
   "provider.squeezelite.device.screensaver_open": "{0} ist offen",
   "provider.squeezelite.device.music_services": "Musikdienste",
+  "provider.squeezelite.device.recommended": "Empfohlen",
   "provider.squeezelite.device.play_all": "Alle abspielen",
   "provider.squeezelite.device.service_empty": "Hier ist nichts",
   "provider.squeezelite.device.kids_mode": "Kindermodus",

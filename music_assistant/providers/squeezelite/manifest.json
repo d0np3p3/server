@@ -8,7 +8,7 @@
   "credits": [
     "[aioslimproto](https://github.com/music-assistant/aioslimproto)"
   ],
-  "requirements": ["aioslimproto @ git+https://github.com/d0np3p3/aioslimproto@ma-squeezelite-browse-test"],
+  "requirements": ["aioslimproto @ git+https://github.com/d0np3p3/aioslimproto@4b4d9670be60c8f7199be0fa6a4e320057746dc2"],
   "documentation": "https://music-assistant.io/player-support/squeezelite/",
   "multi_instance": false,
   "builtin": false

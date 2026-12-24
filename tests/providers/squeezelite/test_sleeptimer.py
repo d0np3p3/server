@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aioslimproto.cli import SlimCLICommand, parse_args
 from music_assistant_models.errors import PlayerUnavailableError
 
 from music_assistant.providers.squeezelite import browselibrary as bl
@@ -86,7 +87,9 @@ def _handler() -> Any:
 
 
 def _cmd(command: str, *args: Any, **kwargs: Any) -> SimpleNamespace:
-    return SimpleNamespace(command=command, player_id=PLAYER, args=list(args), kwargs=kwargs)
+    return SimpleNamespace(
+        command=command, player_id=PLAYER, args=list(args), kwargs=kwargs, raw_args=list(args)
+    )
 
 
 async def test_sleep_sets_the_timer_and_answers_the_time_left() -> None:
@@ -113,6 +116,14 @@ async def test_home_assistant_shows_a_message_on_the_display() -> None:
     cli = handler.provider.slimproto.cli
     cli.push_show_briefly.assert_called_once_with(
         PLAYER, text=["Washing machine", "is done"], duration_ms=10000
+    )
+    cli.push_show_briefly.reset_mock()
+    # a line with a colon is a line, and not a tagged parameter
+    raw = ["Doorbell: front", "0815", 5]
+    args, kwargs = parse_args(raw)
+    await handler._handle_display(SlimCLICommand(PLAYER, "display", args, kwargs, raw_args=raw))
+    cli.push_show_briefly.assert_called_once_with(
+        PLAYER, text=["Doorbell: front", "0815"], duration_ms=5000
     )
     cli.push_show_briefly.reset_mock()
     await handler._handle_display(_cmd("show", line1="Doorbell", duration=5))

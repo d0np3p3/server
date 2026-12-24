@@ -2359,7 +2359,8 @@ class BrowseLibraryHandler:
         :param slim_command: display <line1> <line2> <seconds>, or show with line1, line2 and duration.
         """
         player_id = slim_command.player_id
-        args = [str(arg) for arg in slim_command.args]
+        # the lines count by position, also one with a colon ("Doorbell: front"), which kwargs would take
+        args = [str(arg) for arg in slim_command.raw_args]
         kwargs = slim_command.kwargs
         if not player_id or args[:1] == ["?"]:
             raise NotImplementedError

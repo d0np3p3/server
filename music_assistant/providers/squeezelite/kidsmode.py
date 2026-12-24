@@ -130,7 +130,7 @@ def switch(
 
 
 def _same_pin(typed: Any, pin: str) -> bool:
-    """Return whether what was typed is the PIN; the CLI hands digits over as a number, without leading zeros."""
+    """Return whether what was typed is the PIN; the CLI hands digits over as a number."""
     if isinstance(typed, int) and pin.isdecimal():
         return typed == int(pin)
     return str(typed).strip() == pin

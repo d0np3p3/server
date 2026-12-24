@@ -6,9 +6,10 @@ import asyncio
 import datetime as dt
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
+from hass_client import HomeAssistantClient
 
 from music_assistant.providers.squeezelite import alarmring, briefing, haextras
 
@@ -171,12 +172,13 @@ async def test_the_watcher_listens_to_the_alarm_events_of_home_assistant(
     """It subscribes to the TECHO5 alarm event and lets go when stopped."""
     ha = MagicMock()
     unsubscribe = MagicMock()
+    ha.hass = create_autospec(HomeAssistantClient, instance=True)
     ha.hass.subscribe_events.return_value = unsubscribe
     monkeypatch.setattr(haextras, "home_assistant", lambda _mass: ha)
     watcher = briefing.Techo5Watcher(MagicMock(), lambda: True)
     task = asyncio.create_task(watcher.run())
     await asyncio.sleep(0)
-    ha.hass.subscribe_events.assert_called_once_with(watcher.on_event, "esphome.techo5_alarm")
+    ha.hass.subscribe_events.assert_awaited_once_with(watcher.on_event, "esphome.techo5_alarm")
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     unsubscribe.assert_called_once()
@@ -200,3 +202,30 @@ async def test_turning_a_going_off_alarm_off_on_the_device_is_reported() -> None
     turned_off.assert_not_awaited()
     await ringer.on_device_message("radio", {"stop": 1})
     turned_off.assert_awaited_once_with("radio")
+
+
+async def test_the_watcher_tries_again_when_home_assistant_is_not_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A subscription that fails at start is made at the next check."""
+    ha = MagicMock()
+    ha.hass.subscribe_events = AsyncMock(side_effect=[ConnectionError, MagicMock()])
+    monkeypatch.setattr(haextras, "home_assistant", lambda _mass: ha)
+    monkeypatch.setattr(briefing, "CHECK_SECONDS", 0)
+    watcher = briefing.Techo5Watcher(MagicMock(), lambda: True)
+    task = asyncio.create_task(watcher.run())
+    for _ in range(6):
+        await asyncio.sleep(0)
+    assert ha.hass.subscribe_events.await_count == 2
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_a_part_home_assistant_cannot_answer_is_left_out(with_ha: Any) -> None:
+    """The time and the appointments are still said when the weather fails."""
+    ha = _ha(["weather.home", "calendar.family"])
+    ha.get_states = AsyncMock(side_effect=TimeoutError)
+    with_ha(ha)
+    text = await briefing.compose(MagicMock(), NOW)
+    assert text.startswith("Good morning. It is 07:05. ")
+    assert "appointments" in text

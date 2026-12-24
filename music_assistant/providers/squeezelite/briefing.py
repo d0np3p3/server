@@ -111,12 +111,21 @@ async def compose(mass: MusicAssistant, now: dt.datetime) -> str:
     ha = haextras.home_assistant(mass)
     if ha is None:
         return " ".join(parts)
-    entities = await haextras.labeled_entities(ha) or []
+    # what Home Assistant cannot tell just now is left out, the rest is still said
+    try:
+        entities = await haextras.labeled_entities(ha) or []
+    except Exception:
+        LOGGER.warning("The briefing has no answer from Home Assistant", exc_info=True)
+        return " ".join(parts)
     weather = next((entity for entity in entities if entity.startswith("weather.")), None)
-    if weather is not None:
-        parts += await _weather(ha, weather)
     calendars = [entity for entity in entities if entity.startswith("calendar.")]
-    parts += await _appointments(ha, calendars, now)
+    sections = [_weather(ha, weather)] if weather is not None else []
+    sections.append(_appointments(ha, calendars, now))
+    for section in sections:
+        try:
+            parts += await section
+        except Exception:
+            LOGGER.warning("A part of the briefing is left out", exc_info=True)
     return " ".join(part for part in parts if part)
 
 
@@ -144,7 +153,13 @@ class Techo5Watcher:
                 if ha is not self._ha:
                     self._unlisten()
                     if ha is not None:
-                        self._unsubscribe = ha.hass.subscribe_events(self.on_event, TECHO5_EVENT)
+                        try:
+                            self._unsubscribe = await ha.hass.subscribe_events(
+                                self.on_event, TECHO5_EVENT
+                            )
+                        except Exception:  # not connected yet: tried again
+                            LOGGER.debug("Not listening to TECHO5 alarms yet", exc_info=True)
+                            ha = None
                     self._ha = ha
                 await asyncio.sleep(CHECK_SECONDS)
         finally:

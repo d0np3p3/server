@@ -193,7 +193,7 @@ async def _screensavers(ha: Any) -> list[dict[str, Any]]:
     ]
     savers = []
     for kind in ("cameras", "dashboards"):
-        if await _group(ha, kind):
+        if _of_kind(states, kind):
             # one screensaver that rotates through all of them
             command = ["haextraspicture", f"group:{kind}", "slideshow:1"]
             savers.append(
@@ -520,6 +520,11 @@ async def _group(ha: Any, kind: str) -> list[tuple[str, str]]:
     """Return (entity id, title) of every labeled camera ("cameras") or dashboard ("dashboards")."""
     labeled = await _labeled_entities(ha) or []
     states = await _states(ha, [e for e in labeled if _domain(e) not in RUN_DOMAINS])
+    return _of_kind(states, kind)
+
+
+def _of_kind(states: list[Any], kind: str) -> list[tuple[str, str]]:
+    """Return (entity id, title) of the cameras ("cameras") or dashboards ("dashboards") among states."""
     if kind == "cameras":
         found = [s for s in states if _domain(s["entity_id"]) == "camera"]
     elif kind == "dashboards":

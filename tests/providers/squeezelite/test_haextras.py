@@ -244,3 +244,15 @@ async def test_a_reply_that_is_no_picture_is_refused() -> None:
 async def test_a_picture_within_the_limit_is_returned_whole() -> None:
     """The chunks of a picture are joined."""
     assert await haextras._read_picture(cast("Any", _ChunkReply([b"ab", b"cd"])), "x") == b"abcd"
+
+
+async def test_the_screensavers_of_the_home_menu_take_one_state_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The home menu waits for this, so Home Assistant is asked once."""
+    states = AsyncMock(return_value=[_state("camera.door", "idle", friendly_name="Door")])
+    monkeypatch.setattr(haextras, "_labeled_entities", AsyncMock(return_value=["camera.door"]))
+    monkeypatch.setattr(haextras, "_states", states)
+    savers = await haextras._screensavers(MagicMock())
+    assert [saver["cmd"][1] for saver in savers] == ["group:cameras", "entity:camera.door"]
+    assert states.await_count == 1

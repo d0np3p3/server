@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from music_assistant_models.errors import PlayerUnavailableError
 
 from music_assistant.providers.squeezelite import browselibrary as bl
 from music_assistant.providers.squeezelite import sleeptimer
 from music_assistant.providers.squeezelite.sleeptimer import SleepTimers
+
+if TYPE_CHECKING:
+    import pytest
 
 PLAYER = "aa:bb:cc:dd:ee:ff"
 
@@ -112,3 +117,13 @@ async def test_home_assistant_shows_a_message_on_the_display() -> None:
     cli.push_show_briefly.reset_mock()
     await handler._handle_display(_cmd("show", line1="Doorbell", duration=5))
     cli.push_show_briefly.assert_called_once_with(PLAYER, text=["Doorbell"], duration_ms=5000)
+
+
+async def test_a_failed_switch_off_is_not_logged_as_done(caplog: pytest.LogCaptureFixture) -> None:
+    """The log tells what happened."""
+    timers, _, turn_off, _ = _timers(volume=None)
+    turn_off.side_effect = PlayerUnavailableError("gone")
+    caplog.set_level("INFO")
+    await timers._run(PLAYER, sleeptimer._Timer(1, 0.0))
+    assert "could not switch it off" in caplog.text
+    assert "ran out" not in caplog.text

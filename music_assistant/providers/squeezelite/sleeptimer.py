@@ -120,6 +120,7 @@ class SleepTimers:
                     await asyncio.sleep(fade / FADE_STEPS)
                     await self._set_volume(player_id, round(volume * (1 - step / FADE_STEPS)))
             await self._turn_off(player_id)
+            LOGGER.info("Sleep timer of %s ran out: switched off", player_id)
         except MusicAssistantError as err:
             # a player that went away while the timer ran: nothing to switch off
             LOGGER.warning("Sleep timer of %s could not switch it off: %s", player_id, err)
@@ -132,7 +133,6 @@ class SleepTimers:
                 del self._timers[player_id]
                 with contextlib.suppress(Exception):
                     await self._changed(player_id)
-        LOGGER.info("Sleep timer of %s ran out: switched off", player_id)
 
 
 def menu_item() -> dict[str, Any]:

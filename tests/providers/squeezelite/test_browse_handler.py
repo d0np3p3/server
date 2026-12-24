@@ -49,6 +49,8 @@ def _handler(
     """Return a handler whose Music Assistant and CLI are mocks."""
     handler: Any = bl.BrowseLibraryHandler.__new__(bl.BrowseLibraryHandler)
     handler._device_reports = DeviceReports()
+    handler._queue_revisions = {}
+    handler._playlist_versions = {}
     handler._sleep_timers = SleepTimers(lambda _id: None, AsyncMock(), AsyncMock(), AsyncMock())
     mass = MagicMock()
     mass.player_queues.get.return_value = (
@@ -325,18 +327,14 @@ async def test_popup_details_for_a_track_a_known_uri_and_an_unknown_one() -> Non
     assert icon.startswith("uri-")
 
 
-async def test_the_queue_view_is_refreshed_with_a_new_playlist_timestamp() -> None:
-    """The timestamp is bumped so the client refetches, then the stored push is replayed."""
+async def test_the_queue_view_is_refreshed_by_replaying_the_status() -> None:
+    """The stored status subscription of the device is replayed."""
     handler = _handler()
     handler._push_queue_update = bl.BrowseLibraryHandler._push_queue_update.__get__(handler)
-    player = SimpleNamespace(extra_data={"playlist_timestamp": 1})
     cli = MagicMock()
     cli._on_player_event = AsyncMock()
-    handler.provider = SimpleNamespace(
-        slimproto=SimpleNamespace(get_player=lambda _id: player, cli=cli)
-    )
+    handler.provider = SimpleNamespace(slimproto=SimpleNamespace(cli=cli))
     await handler._push_queue_update(PLAYER)
-    assert player.extra_data["playlist_timestamp"] > 1
     event = cli._on_player_event.await_args.args[0]
     assert (event.type, event.player_id) == (EventType.PLAYER_UPDATED, PLAYER)
 
@@ -927,10 +925,37 @@ async def test_a_plain_status_only_patches_the_queue_size_and_position() -> None
 async def test_the_playlist_timestamp_is_a_float_as_on_lms() -> None:
     """Home Assistant's Squeezebox integration ignores the playlist when it is a whole number."""
     built_in = {"player_name": "Kitchen", "mode": "play", "playlist_timestamp": 1793944046}
-    handler = _status_handler(_queue(items=3, current_index=0), built_in)
+    handler = _status_handler(_queue(items=3, current_index=0), dict(built_in))
+    result = await handler._queue_status(_status_cmd("-", 1, tags="x"))
+    assert isinstance(result["playlist_timestamp"], float)
+    # without a queue it is the built-in's own
+    handler = _status_handler(None, built_in)
     result = await handler._queue_status(_status_cmd("-", 1, tags="x"))
     assert isinstance(result["playlist_timestamp"], float)
     assert result["playlist_timestamp"] == 1793944046.0
+
+
+async def test_the_playlist_timestamp_only_changes_with_the_items_of_the_queue() -> None:
+    """A device loads its list again when it changes, which a pause or the next track is no reason for."""
+    queue = _queue(items=3, current_index=0)
+    handler = _status_handler(queue)
+
+    async def _timestamp(built_in: int) -> float:
+        handler.cli._handle_status.return_value = {"playlist_timestamp": built_in}
+        result = await handler._queue_status(_status_cmd("-", 1, tags="x"))
+        return float(result["playlist_timestamp"])
+
+    first = await _timestamp(1793944046)
+    queue.current_index, queue.state = 1, PlaybackState.PAUSED
+    assert await _timestamp(1793944050) == first
+    handler.on_queue_items_changed("another queue")
+    assert await _timestamp(1793944051) == first
+    handler.on_queue_items_changed(PLAYER)
+    second = await _timestamp(1793944052)
+    assert second > first
+    # the device joined a group, whose leader has another queue
+    queue.queue_id = "leader"
+    assert await _timestamp(1793944053) > second
 
 
 async def test_a_status_for_a_window_of_the_playlist_lists_that_part_of_the_queue() -> None:

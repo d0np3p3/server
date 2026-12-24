@@ -194,6 +194,19 @@ def test_a_change_of_a_queue_reaches_every_player() -> None:
         protocol.on_queue_updated.assert_called_once_with("queue_1")
 
 
+def test_changed_items_of_a_queue_are_noted_for_the_lists_of_the_devices() -> None:
+    """The items event only marks the list as changed; the queue event that follows it pushes."""
+    provider = MagicMock()
+    provider.protocols = [MagicMock()]
+
+    SqueezelitePlayerProvider._on_queue_updated(
+        provider, MassEvent(event=EventType.QUEUE_ITEMS_UPDATED, object_id="queue_1")
+    )
+
+    provider.browse_handler.on_queue_items_changed.assert_called_once_with("queue_1")
+    provider.mass.call_later.assert_not_called()
+
+
 def test_the_display_name_is_the_one_set_in_music_assistant() -> None:
     """The name for a client comes from Music Assistant's player, and is None for an unknown one."""
     provider = MagicMock()
@@ -470,7 +483,7 @@ async def test_the_provider_follows_queue_changes_while_loaded() -> None:
         await provider.loaded_in_mass()
 
     provider.mass.subscribe.assert_called_once_with(
-        provider._on_queue_updated, EventType.QUEUE_UPDATED
+        provider._on_queue_updated, (EventType.QUEUE_UPDATED, EventType.QUEUE_ITEMS_UPDATED)
     )
     unsubscribe = provider.mass.subscribe.return_value
     unsubscribe.assert_not_called()

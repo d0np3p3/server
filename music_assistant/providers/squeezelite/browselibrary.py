@@ -1796,6 +1796,18 @@ class BrowseLibraryHandler:
             self._alarm_turned_off,
         )
         self._device_languages: dict[str, str] = {}
+        # how often the items of each queue changed, and per device which items it was told about
+        # and since when (see _playlist_timestamp)
+        self._queue_revisions: dict[str, int] = {}
+        self._playlist_versions: dict[str, tuple[tuple[str, int], float]] = {}
+
+    def on_queue_items_changed(self, queue_id: str) -> None:
+        """
+        Let the devices that play a queue load its list again with their next status.
+
+        :param queue_id: The queue whose items changed.
+        """
+        self._queue_revisions[queue_id] = self._queue_revisions.get(queue_id, 0) + 1
 
     async def __call__(self, slim_command: SlimCLICommand) -> Any:
         """Dispatch a slim command to its handler."""
@@ -2822,13 +2834,9 @@ class BrowseLibraryHandler:
         # subscription (registered on open with subscribe:600) and pushes the result. Only that one
         # push is sent: a positional [player_id, item_loop, "replace", player_id] array (the
         # menustatus shape) on the playerstatus channel makes the client read every field as nil,
-        # treat the player as disconnected and soft-power it off mid-track. playlist_timestamp is
-        # bumped first because the client compares it between playerstatus pushes to decide whether
-        # to refetch the list, and aioslimproto only touches it on playback events.
+        # treat the player as disconnected and soft-power it off mid-track.
         if self.provider.slimproto is None:
             return  # the provider was unloaded before a delayed push
-        if player := self._slimproto.get_player(player_id):
-            player.extra_data["playlist_timestamp"] = int(time.time())
         cli = self._slimproto.cli
         await cli._on_player_event(SlimEvent(type=EventType.PLAYER_UPDATED, player_id=player_id))
 
@@ -3589,17 +3597,20 @@ class BrowseLibraryHandler:
 
         # LMS reports the playlist timestamp as a float, and Home Assistant's Squeezebox integration
         # only loads the playlist (titles, durations, artwork) when it is one; aioslimproto
-        # keeps whole seconds.
+        # keeps whole seconds. This is what is reported while no queue plays; see _playlist_timestamp.
         if "playlist_timestamp" in result:
             result["playlist_timestamp"] = float(result["playlist_timestamp"])
 
         if self._plays_sound(player_id):
             # a sound of Sounds & Effects plays outside the queue: Now Playing shows it, not the queue
+            self._playlist_versions.pop(str(player_id), None)
             return result
         queue = self.mass.player_queues.get_active_queue(self._mass_player_id(player_id))
         if queue is None:
             # No active queue: the built-in's own result stands untouched.
+            self._playlist_versions.pop(str(player_id), None)
             return result
+        result["playlist_timestamp"] = self._playlist_timestamp(str(player_id), queue.queue_id)
 
         # Patched on every status call, not only menu='menu': the built-in hardcodes
         # playlist_tracks/playlist_cur_index (a 2-item cap), which drive the Now Playing "Playing X
@@ -3677,6 +3688,21 @@ class BrowseLibraryHandler:
         # base.actions.more has no "addAction", and queue rows carry no per-row "actions", so
         # nothing at the row level shadows it.
         return result
+
+    def _playlist_timestamp(self, player_id: str, queue_id: str) -> float:
+        """
+        Return since when a device has the playlist it has now.
+
+        :param player_id: The device.
+        :param queue_id: The queue the device plays.
+        """
+        # A device drops the list it holds and loads it again when this changes, so it only follows
+        # the items: aioslimproto's own value also changes with every track that starts.
+        version = (queue_id, self._queue_revisions.get(queue_id, 0))
+        known = self._playlist_versions.get(player_id)
+        if known is None or known[0] != version:
+            known = self._playlist_versions[player_id] = (version, time.time())
+        return known[1]
 
     def _build_playlist_loop(
         self, queue: PlayerQueue, offset: int, limit: int

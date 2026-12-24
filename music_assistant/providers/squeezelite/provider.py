@@ -182,11 +182,11 @@ class SqueezelitePlayerProvider(PlayerProvider):
         # Icon/cover-art routes are registered via extra_routes in the SlimServer(...)
         # constructor above, not here: the router is frozen once start() has run
         # AppRunner.setup(), so a later add_get raises RuntimeError.
-        # QUEUE_UPDATED (not QUEUE_ITEMS_UPDATED) because it is signalled on every
-        # change, including shuffle/repeat toggles, so queue edits made from the MA app,
-        # voice or other integrations also refresh the client.
+        # QUEUE_UPDATED is signalled on every change, including shuffle/repeat toggles, so
+        # queue edits made from the MA app, voice or other integrations also refresh the
+        # client. QUEUE_ITEMS_UPDATED comes just before it when the items changed.
         self._unsub_queue_updated = self.mass.subscribe(
-            self._on_queue_updated, EventType.QUEUE_UPDATED
+            self._on_queue_updated, (EventType.QUEUE_UPDATED, EventType.QUEUE_ITEMS_UPDATED)
         )
 
     async def discover_players(self) -> None:
@@ -336,6 +336,9 @@ class SqueezelitePlayerProvider(PlayerProvider):
         :param event: The queue updated event.
         """
         if (queue_id := event.object_id) is None:
+            return
+        if event.event == EventType.QUEUE_ITEMS_UPDATED:
+            self.browse_handler.on_queue_items_changed(queue_id)
             return
         # the queue id is that of the Music Assistant player (or of the group leader), which is
         # not the id of the player's client: each client that plays the queue is pushed

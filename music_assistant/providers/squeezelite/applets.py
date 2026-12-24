@@ -10,6 +10,7 @@ that fit the device (see lyrionapplets.py).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from pathlib import Path
@@ -87,7 +88,7 @@ async def reply(mass: MusicAssistant, target: str = "", version: str = "") -> di
                 **details,
                 # relative to the web server the question was asked of, which is this one
                 "relurl": APPLET_ROUTE.format(filename=filename),
-                "sha": _sha1(path),
+                "sha": await asyncio.to_thread(_sha1, path),
             }
         )
     own = {item["name"] for item in items}

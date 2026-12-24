@@ -158,7 +158,8 @@ async def _refresh(mass: MusicAssistant) -> None:
             _index.applets = await asyncio.to_thread(parse, content)
             _index.next_fetch_at = time.monotonic() + REFRESH_SECONDS
             LOGGER.debug("Read %s applets from Lyrion's extension index", len(_index.applets))
-        except (aiohttp.ClientError, TimeoutError, ParseError) as err:
+        except (aiohttp.ClientError, TimeoutError, ParseError, ValueError) as err:
+            # a ValueError is XML that is refused as unsafe
             # keep what was read before, and do not ask again with every request
             _index.next_fetch_at = time.monotonic() + RETRY_SECONDS
             LOGGER.warning("Could not read Lyrion's extension index: %s", err)

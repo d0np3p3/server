@@ -130,3 +130,20 @@ async def test_the_index_is_read_once_and_kept(monkeypatch: pytest.MonkeyPatch) 
     second = await lyrionapplets.offered(mass, "baby", "8.0.1.1382")
     assert _names(first) == _names(second) == {"LineInButton", "CustomClock"}
     assert mass.http_session.get.call_count == 1
+
+
+async def test_an_index_that_is_refused_as_unsafe_offers_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """XML with entities of its own is refused, and does not break the answer or cause another fetch."""
+    monkeypatch.setattr(lyrionapplets, "_index", lyrionapplets._Index())
+
+    async def read_limited(*_: Any) -> bytes:
+        return b'<!DOCTYPE x [<!ENTITY a "b">]><extensions>&a;</extensions>'
+
+    monkeypatch.setattr(lyrionapplets, "read_limited", read_limited)
+    mass = MagicMock()
+    mass.http_session.get.return_value.__aenter__.return_value = MagicMock()
+    assert await lyrionapplets.offered(mass, "baby", "8.0.1.1382") == []
+    assert await lyrionapplets.offered(mass, "baby", "8.0.1.1382") == []
+    assert mass.http_session.get.call_count == 1

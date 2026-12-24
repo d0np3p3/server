@@ -17,6 +17,7 @@ The alarms of a player are stored with its settings as one JSON text.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import secrets
 import time as _time
@@ -101,7 +102,9 @@ def format_time(seconds: int) -> str:
     return f"{(hour % 12) or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
 
 
+@functools.cache
 def _zone() -> zoneinfo.ZoneInfo:
+    # looking up the host's zone searches the time zone files, too slow for every status and every second
     return zoneinfo.ZoneInfo(host_timezone_name())
 
 

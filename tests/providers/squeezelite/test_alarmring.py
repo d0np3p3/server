@@ -31,8 +31,8 @@ def _setup(
 ) -> tuple[ar.AlarmRinger, AsyncMock, list[float]]:
     """Return a ringer for player p1 with the given alarms, a change callback and the clock."""
     clock = [BEFORE]
+    monkeypatch.setattr(ac, "_zone", lambda: CHICAGO)
     monkeypatch.setattr(ar, "time", SimpleNamespace(time=lambda: clock[0]))
-    monkeypatch.setattr(ac, "host_timezone_name", lambda: "America/Chicago")
     store = {("p1", ac.CONF_ALARMS): json.dumps({"enabled": enabled, "alarms": alarms})}
     mass = MagicMock()
     mass.config.get_protocol_value.side_effect = lambda pid, key, default=None: store.get(
@@ -394,3 +394,16 @@ async def test_a_failing_check_does_not_end_the_ringer(monkeypatch: pytest.Monke
     with pytest.raises(asyncio.CancelledError):
         await ringer._run()
     assert len(ticks) == 2
+
+
+async def test_the_time_zone_of_the_host_is_looked_up_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lookup searches the time zone files, and the alarms are checked every second."""
+    lookup = MagicMock(return_value="America/Chicago")
+    monkeypatch.setattr(ac, "host_timezone_name", lookup)
+    ac._zone.cache_clear()
+    try:
+        assert ac.local_time(DUE).hour == 7
+        ac.now_local()
+        lookup.assert_called_once_with()
+    finally:
+        ac._zone.cache_clear()

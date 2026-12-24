@@ -18,7 +18,7 @@ from music_assistant_models.event import MassEvent
 from music_assistant.helpers.timeline_clock import TimelineClock
 from music_assistant.models.player_provider import PlayerProvider
 from music_assistant.providers.squeezelite import SUPPORTED_FEATURES
-from music_assistant.providers.squeezelite.constants import CONF_STORED_POWER
+from music_assistant.providers.squeezelite.constants import CONF_STORED_POWER, QUEUE_PUSH_DELAY
 from music_assistant.providers.squeezelite.provider import SqueezelitePlayerProvider
 from music_assistant.providers.squeezelite.sendspin_bridge import (
     BRIDGE_STREAM_PATH,
@@ -48,8 +48,13 @@ def test_a_queue_change_from_anywhere_refreshes_the_devices_queue_view() -> None
     # the queue id is the Music Assistant player's, not the client's
     SqueezelitePlayerProvider._on_queue_updated(provider, MagicMock(object_id="up1234"))
 
-    provider.browse_handler._push_queue_update.assert_called_once_with("aa:bb:cc:dd:ee:ff")
-    provider.mass.create_task.assert_called_once_with("refresh")
+    provider.mass.call_later.assert_called_once_with(
+        QUEUE_PUSH_DELAY,
+        provider.browse_handler._push_queue_update,
+        "aa:bb:cc:dd:ee:ff",
+        # one timer for each client: the updates of one track change end in one push
+        task_id="squeezelite_queue_push_aa:bb:cc:dd:ee:ff",
+    )
 
 
 @pytest.mark.parametrize("case", ["closing", "no server", "no id"])
@@ -63,7 +68,7 @@ def test_a_queue_change_is_ignored_when_there_is_nothing_to_push_to(case: str) -
     provider.protocols = [playing]
     event = MagicMock(object_id=None if case == "no id" else "p1")
     SqueezelitePlayerProvider._on_queue_updated(provider, event)
-    provider.mass.create_task.assert_not_called()
+    provider.mass.call_later.assert_not_called()
 
 
 async def test_a_command_the_browse_handler_leaves_goes_to_the_group_aware_handler() -> None:

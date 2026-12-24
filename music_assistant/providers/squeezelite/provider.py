@@ -34,6 +34,7 @@ from .constants import (
     CONF_STORED_VOLUME,
     DEFAULT_PLAYER_VOLUME,
     DEFAULT_SLIMPROTO_PORT,
+    QUEUE_PUSH_DELAY,
 )
 from .player import SqueezelitePlayer, is_protocol_only_device
 from .sendspin_bridge import BRIDGE_STREAM_PATH, SendspinBridgeManager
@@ -346,8 +347,14 @@ class SqueezelitePlayerProvider(PlayerProvider):
         if self.mass.closing or not self.slimproto:
             return
         for protocol_id in playing:
-            # the same update the command handlers in browselibrary.py push
-            self.mass.create_task(self.browse_handler._push_queue_update(protocol_id))
+            # the same update the command handlers in browselibrary.py push; one track change updates
+            # the queue several times in a row, and each push makes the device load its queue again
+            self.mass.call_later(
+                QUEUE_PUSH_DELAY,
+                self.browse_handler._push_queue_update,
+                protocol_id,
+                task_id=f"squeezelite_queue_push_{protocol_id}",
+            )
 
     async def _serve_bridge_stream(self, request: web.Request) -> web.StreamResponse:
         """Serve the stream of a Sendspin bridge to its player."""

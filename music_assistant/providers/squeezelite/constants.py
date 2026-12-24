@@ -90,3 +90,6 @@ CONF_ENTRY_TRACK_SELECT = ConfigEntry(
 # a player): their player settings recommend it while they run Logitech's last firmware (7.x)
 COMMUNITY_FIRMWARE_MODELS = frozenset({"baby", "fab4"})
 COMMUNITY_FIRMWARE_FIRST_MAJOR = 8
+
+# seconds a changed queue settles before the devices that show it are told
+QUEUE_PUSH_DELAY = 0.3

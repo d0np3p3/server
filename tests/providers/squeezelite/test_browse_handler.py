@@ -60,6 +60,10 @@ def _handler(
     )
     mass.player_queues.play_media = AsyncMock()
     mass.player_queues.play_index = AsyncMock()
+    mass.player_queues._get_play_media_target = AsyncMock(
+        side_effect=lambda queue_id, _media, option, radio_mode: (queue_id, option)  # noqa: ARG005
+    )
+    mass.player_queues.queue_data_or_none.return_value = None
     mass.music.tracks.get_library_item = AsyncMock(return_value=_track())
     mass.music.get_item_by_uri = AsyncMock(return_value=_station())
     mass.players.get_player_id_of_protocol.return_value = None
@@ -363,6 +367,49 @@ async def test_a_list_played_from_its_second_song_jumps_to_where_that_song_is_qu
         PLAYER, text=["Now Playing", "T1"], icon_id="42", duration_ms=30000, kind="song"
     )
     handler.cli.push_play_icon.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("changes", "option"),
+    [
+        ({}, QueueOption.NEXT),
+        # where playing next is not the same as playing now, the list is played as before
+        ({"is_dynamic": True}, QueueOption.PLAY),
+        ({"shuffle_enabled": True}, QueueOption.PLAY),
+        ({"userid": "someone else"}, QueueOption.PLAY),
+        ({"ended": True}, QueueOption.NEXT),
+        ({"ended": True, "media_type": MediaType.PODCAST_EPISODE}, QueueOption.PLAY),
+        ({"leader": "p2"}, QueueOption.PLAY),
+    ],
+)
+async def test_a_list_played_from_a_later_song_does_not_start_the_first_one(
+    changes: dict[str, Any], option: QueueOption
+) -> None:
+    """The list is only staged, so the jump is the one stream that starts."""
+    handler = _handler()
+    handler.mass.player_queues.get.return_value.current_index = 0
+    handler.mass.player_queues.items.return_value = []
+    handler.mass.player_queues.queue_data_or_none.return_value = SimpleNamespace(
+        queue=SimpleNamespace(
+            is_dynamic=changes.get("is_dynamic", False),
+            shuffle_enabled=changes.get("shuffle_enabled", False),
+            ended=changes.get("ended", False),
+        ),
+        items=[1],
+        userid=changes.get("userid"),
+    )
+    if leader := changes.get("leader"):
+        handler.mass.player_queues._get_play_media_target.side_effect = (
+            lambda queue_id, _media, option, radio_mode: (  # noqa: ARG005
+                queue_id if option == QueueOption.PLAY else leader,
+                option,
+            )
+        )
+    media_type = changes.get("media_type", MediaType.TRACK)
+    tracks = [_track(uri=f"x://{i}", media_type=media_type) for i in range(3)]
+    await handler._queue_items(PLAYER, QueueOption.PLAY, tracks, "L", "42", 2, AsyncMock())
+    assert handler.mass.player_queues.play_media.await_args.kwargs["option"] == option
+    handler.mass.player_queues.play_index.assert_awaited_once_with(queue_id=PLAYER, index=3)
 
 
 async def test_the_jump_falls_back_to_the_offset_when_the_song_is_not_found() -> None:

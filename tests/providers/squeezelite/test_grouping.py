@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -15,13 +16,15 @@ from music_assistant_models.enums import (
     PlaybackState,
     PlayerFeature,
     ProtocolRole,
+    QueueOption,
 )
 from music_assistant_models.errors import UnsupportedFeaturedException
 
 from music_assistant.constants import CONF_GROUP_MEMBERS
 from music_assistant.models.player_provider import PlayerProvider
+from music_assistant.providers.squeezelite.browselibrary import BrowseLibraryHandler
 from music_assistant.providers.squeezelite.player import SqueezelitePlayer
-from tests.scenarios.harness import DEFAULT_FEATURES
+from tests.scenarios.harness import DEFAULT_FEATURES, MUSIC_PROVIDER, TEST_TRACK_URI
 
 if TYPE_CHECKING:
     from music_assistant_models.player import Player as PlayerState_
@@ -475,3 +478,78 @@ async def test_a_sync_group_plays_without_a_speaker_that_has_no_sendspin_output(
     assert _state(scenario, garden_id).playback_state == PlaybackState.IDLE
     assert [_streams(kitchen), _streams(office), _streams(garden)] == [0, 0, 0]
     await _stop(scenario, group.player_id)
+
+
+def _menu_handler(scenario: Scenario) -> Any:
+    """Return the menu handler of the devices, on the running server but without a CLI."""
+    handler: Any = BrowseLibraryHandler.__new__(BrowseLibraryHandler)
+    handler.mass = scenario.mass
+    handler.provider = SimpleNamespace(
+        slimproto=SimpleNamespace(cli=MagicMock(), get_player=lambda _id: None)
+    )
+    handler._push_queue_update = AsyncMock()
+    return handler
+
+
+@pytest.mark.parametrize("playing", [False, True])
+async def test_a_song_of_an_album_starts_one_stream(scenario: Scenario, playing: bool) -> None:
+    """The songs before it are in the queue, but none of them is started on the way."""
+    (kitchen,), _ = await _bridged_speakers(scenario, (KITCHEN, "Kitchen"))
+    mass = scenario.mass
+    await mass.config._create_provider_instance(MUSIC_PROVIDER, {})
+    tracks = [
+        await mass.music.get_item_by_uri(f"{MUSIC_PROVIDER}://track/0_0_{i}") for i in range(3)
+    ]
+    if playing:
+        play = await scenario.command(
+            mass.player_queues.play_media(_player_id(kitchen), TEST_TRACK_URI)
+        )
+        await scenario.advance(15)
+        await play
+    before = _streams(kitchen)
+    task = await scenario.command(
+        _menu_handler(scenario)._queue_items(
+            KITCHEN, QueueOption.PLAY, tracks, "Album", "1", 2, AsyncMock()
+        )
+    )
+    await scenario.advance(15)
+    await task
+    await scenario.idle()
+
+    assert _streams(kitchen) - before == 1
+    queue = mass.player_queues.get(_player_id(kitchen))
+    assert queue is not None
+    assert queue.items == 3 + playing
+    assert queue.current_index == 2 + playing
+    assert queue.current_item is not None
+    assert queue.current_item.media_item is not None
+    assert queue.current_item.media_item.uri == tracks[2].uri
+
+
+async def test_a_member_of_a_group_starts_what_it_adds_to_the_leaders_queue(
+    scenario: Scenario,
+) -> None:
+    """A tap on a track on an idle member plays it, on the queue of the group."""
+    (kitchen, office), _ = await _bridged_speakers(
+        scenario, (KITCHEN, "Kitchen"), (OFFICE, "Office")
+    )
+    mass = scenario.mass
+    await mass.config._create_provider_instance(MUSIC_PROVIDER, {})
+    await mass.players.cmd_set_members(_player_id(kitchen), player_ids_to_add=[_player_id(office)])
+    await scenario.idle()
+    handler = _menu_handler(scenario)
+    handler._popup_details = AsyncMock(return_value=("Song", "1"))
+    command = SimpleNamespace(
+        command="playlistcontrol",
+        player_id=OFFICE,
+        args=[],
+        kwargs={"cmd": "add", "uri": TEST_TRACK_URI},
+    )
+    task = await scenario.command(handler._playlistcontrol(command))
+    await scenario.advance(15)
+    await task
+
+    leader = mass.player_queues.get(_player_id(kitchen))
+    assert leader is not None
+    assert leader.items == 1
+    assert leader.state == PlaybackState.PLAYING

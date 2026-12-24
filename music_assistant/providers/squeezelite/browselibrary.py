@@ -2133,7 +2133,9 @@ class BrowseLibraryHandler:
         # Captured before any play_media call: ADD/NEXT/REPLACE_NEXT stage items without starting
         # playback, so a single tap on a track (always cmd "add") on an idle queue would otherwise
         # be silent.
-        queue = self.mass.player_queues.get(self._mass_player_id(player_id))
+        # The queue is the one the items go to: for a member of a group that can be the leader's.
+        queue_id = await self._queue_id_for(player_id, queue_option)
+        queue = self.mass.player_queues.get(queue_id)
         was_idle = queue is None or queue.state == PlaybackState.IDLE
         old_len = int(queue.items) if queue is not None else 0  # a count, not a list
 
@@ -2146,9 +2148,7 @@ class BrowseLibraryHandler:
                 start = 0
             else:
                 return
-            await self.mass.player_queues.play_index(
-                queue_id=self._mass_player_id(player_id), index=start
-            )
+            await self.mass.player_queues.play_index(queue_id=queue_id, index=start)
 
         if (
             (album_id := kwargs.get("album_id")) is not None
@@ -2544,18 +2544,26 @@ class BrowseLibraryHandler:
         start_if_idle: Callable[[], Awaitable[None]],
     ) -> None:
         """Queue an ordered list of items per queue_option, playing from play_index if given."""
-        queue = self.mass.player_queues.get(self._mass_player_id(player_id))
+        queue_id = await self._queue_id_for(player_id, queue_option)
+        queue = self.mass.player_queues.get(queue_id)
         had_items = queue is not None and int(queue.items) > 0
         old_current = queue.current_index if queue is not None else None
+        # play_index is only sent for a song inside a list (a tap, or "Play Album from
+        # here"); the list menu's own Play Now rows omit it, so the jump is skipped.
+        idx = int(play_index) if play_index is not None else 0
+        # PLAY starts the first song, and the jump then starts a second stream. Where NEXT puts the
+        # list in the same place, it is used instead, so only the wanted song is started.
+        only_stage = (
+            queue_option == QueueOption.PLAY
+            and 0 < idx < len(tracks)
+            and await self._next_places_like_play(player_id, queue_id, tracks[idx])
+        )
         await self.mass.player_queues.play_media(
             queue_id=self._mass_player_id(player_id),
             media=list(tracks),
-            option=queue_option,
+            option=QueueOption.NEXT if only_stage else queue_option,
         )
         if queue_option in (QueueOption.PLAY, QueueOption.REPLACE):
-            # play_index is only sent for a song inside a list (a tap, or "Play Album from
-            # here"); the list menu's own Play Now rows omit it, so the jump is skipped.
-            idx = int(play_index) if play_index is not None else 0
             if idx:
                 # play_index is the song's position in the list, not in the queue: PLAY
                 # keeps the existing items and inserts the list after the current one, so
@@ -2567,9 +2575,7 @@ class BrowseLibraryHandler:
                 )
                 target = idx
                 if 0 <= idx < len(tracks):
-                    queued = self.mass.player_queues.items(
-                        self._mass_player_id(player_id), limit=2000, offset=0
-                    )
+                    queued = self.mass.player_queues.items(queue_id, limit=2000, offset=0)
                     target = next(
                         (
                             position
@@ -2580,9 +2586,7 @@ class BrowseLibraryHandler:
                         ),
                         first_inserted + idx,
                     )
-                await self.mass.player_queues.play_index(
-                    queue_id=self._mass_player_id(player_id), index=target
-                )
+                await self.mass.player_queues.play_index(queue_id=queue_id, index=target)
             # A load fires two pushes, as in LMS (see push_show_briefly and push_play_icon in
             # cli.py): the "song" popup (30s) and the icon-only "play" popup. REPLACE also starts
             # playing immediately, so it gets both.
@@ -2616,6 +2620,40 @@ class BrowseLibraryHandler:
                 ],
                 icon_id=icon_id,
             )
+
+    async def _queue_id_for(self, player_id: str, option: QueueOption) -> str:
+        """
+        Return the id of the queue a play request of a device is handled on.
+
+        :param player_id: The device.
+        :param option: How the request queues its items.
+        """
+        queue_id, _ = await self.mass.player_queues._get_play_media_target(
+            self._mass_player_id(player_id), [], option, radio_mode=False
+        )
+        return queue_id
+
+    async def _next_places_like_play(self, player_id: str, queue_id: str, start_item: Any) -> bool:
+        """
+        Return whether a list played next ends up in the queue as one that is played now.
+
+        :param player_id: The device.
+        :param queue_id: The queue the list would be played on.
+        :param start_item: The item of the list to start.
+        """
+        queue_data = self.mass.player_queues.queue_data_or_none(queue_id)
+        if queue_data is None:
+            return False
+        queue = queue_data.queue
+        if queue.is_dynamic or queue.shuffle_enabled:
+            return False
+        if queue.ended and start_item.media_type != MediaType.TRACK:
+            return False  # an ended queue starts an episode over instead of where it was left
+        user = get_current_user()
+        if queue_data.items and queue_data.userid != (user.user_id if user else None):
+            return False  # playing makes the queue this user's, playing next does not
+        # a member of a group can play on its own queue, but adds to the leader's
+        return await self._queue_id_for(player_id, QueueOption.NEXT) == queue_id
 
     async def _queue_artist(
         self,

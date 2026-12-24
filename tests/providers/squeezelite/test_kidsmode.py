@@ -136,3 +136,12 @@ async def test_the_right_pin_brings_the_full_menu_back() -> None:
     removed, added = pushed.get_nowait(), pushed.get_nowait()
     assert _ids(removed["data"][1]) == ["maKidsFavorites", "maKidsParents"]
     assert "myMusic" in _ids(added["data"][1])
+
+
+@pytest.mark.parametrize(("typed", "opens"), [(123, True), (1230, False)])
+async def test_a_pin_with_a_leading_zero_works(typed: int, opens: bool) -> None:
+    """The CLI hands "0123" over as the number 123."""
+    settings = _Settings(kids_mode=True, kids_mode_pin="0123")
+    handler, _ = _handler(settings)
+    await handler(_command(kidsmode.COMMAND, "unlock", pin=typed))
+    assert settings.values[kidsmode.CONF_KIDS_MODE] is not opens

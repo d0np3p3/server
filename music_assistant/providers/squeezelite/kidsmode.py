@@ -122,8 +122,15 @@ def switch(
         mass.config.set_protocol_value(player_id, CONF_KIDS_MODE, True)
         return None
     if subcommand == "unlock":
-        if pin and str(kwargs.get("pin", "")).strip() != pin:
+        if pin and not _same_pin(kwargs.get("pin", ""), pin):
             return devicetexts.text("device.kids_wrong_pin")
         mass.config.set_protocol_value(player_id, CONF_KIDS_MODE, False)
         return None
     return devicetexts.text("device.not_available")
+
+
+def _same_pin(typed: Any, pin: str) -> bool:
+    """Return whether what was typed is the PIN; the CLI hands digits over as a number, without leading zeros."""
+    if isinstance(typed, int) and pin.isdecimal():
+        return typed == int(pin)
+    return str(typed).strip() == pin

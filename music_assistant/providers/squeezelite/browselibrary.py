@@ -1972,7 +1972,8 @@ class BrowseLibraryHandler:
         index = int(args[1]) if len(args) > 1 else 0
         quantity = int(args[2]) if len(args) > 2 else None
         mode = kwargs.get("mode")
-        search = kwargs.get("search")
+        # a term that looks like a number ("1984") arrives as one
+        search = str(kwargs["search"]) if "search" in kwargs else None
         # Threaded through every per-type branch instead of separate favorites modes: "Favorites >
         # Albums" and "My Music > Albums" both call get_albums(), with this flag set or not. bool()
         # since SlimBrowse params arrive as ints.
@@ -2824,6 +2825,8 @@ class BrowseLibraryHandler:
         # treat the player as disconnected and soft-power it off mid-track. playlist_timestamp is
         # bumped first because the client compares it between playerstatus pushes to decide whether
         # to refetch the list, and aioslimproto only touches it on playback events.
+        if self.provider.slimproto is None:
+            return  # the provider was unloaded before a delayed push
         if player := self._slimproto.get_player(player_id):
             player.extra_data["playlist_timestamp"] = int(time.time())
         cli = self._slimproto.cli

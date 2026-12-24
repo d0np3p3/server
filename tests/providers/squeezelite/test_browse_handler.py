@@ -1264,3 +1264,13 @@ async def test_a_sound_is_not_played_while_the_web_port_is_off() -> None:
     await handler._dispatch(_cmd("masounds", "play", path="natural/river.mp3"))
     handler.provider.slimproto.get_player(PLAYER).play_url.assert_not_called()
     handler.mass.players.cmd_stop.assert_not_called()
+
+
+async def test_a_search_for_a_number_is_passed_on_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CLI hands "1984" over as a number, which Music Assistant's search cannot take."""
+    get_albums = AsyncMock(return_value={})
+    monkeypatch.setattr(bl, "get_albums", get_albums)
+    command = SimpleNamespace(args=["items", 0, 50], kwargs={"mode": "albums", "search": 1984})
+    await _handler()._browse_library(command)
+    assert get_albums.await_args is not None
+    assert get_albums.await_args.args[5] == "1984"

@@ -112,6 +112,9 @@ def next_occurrence(alarm: Alarm, now: dt.datetime) -> dt.datetime | None:
     """
     Return the first time after now that the alarm is due, or None when it has no day.
 
+    A time that a change to daylight saving time skips is due as much later as the clock was put forward, and
+    one that the change back repeats is due the first time.
+
     :param alarm: The alarm.
     :param now: The current time, with its time zone.
     """
@@ -122,9 +125,25 @@ def next_occurrence(alarm: Alarm, now: dt.datetime) -> dt.datetime | None:
         if alarm.days[(day.weekday() + 1) % 7] != "1":
             continue
         due = dt.datetime.combine(day, dt.time(hours % 24, minutes, seconds), tzinfo=now.tzinfo)
-        if due > now:
-            return due
+        # datetimes of one time zone are compared by their clock time, which jumps with the time change
+        if due.timestamp() > now.timestamp():
+            return dt.datetime.fromtimestamp(due.timestamp(), tz=now.tzinfo)
     return None
+
+
+def _stored_alarm(item: Any) -> Alarm | None:
+    """Return the alarm of a stored entry, without what this version does not know, or None if it is unreadable."""
+    try:
+        return Alarm(
+            id=str(item["id"]),
+            time=int(item["time"]),
+            days=str(item.get("days", ALL_DAYS)).ljust(7, "0")[:7],
+            enabled=bool(item.get("enabled", True)),
+            repeat=bool(item.get("repeat", True)),
+            due=int(item.get("due", 0)),
+        )
+    except KeyError, TypeError, ValueError, AttributeError, OverflowError:
+        return None
 
 
 class AlarmBook:
@@ -144,7 +163,11 @@ class AlarmBook:
         raw = mass.config.get_protocol_value(player_id, CONF_ALARMS, "")
         try:
             data = json.loads(str(raw)) if raw else {}
-            alarms = [Alarm(**item) for item in data.get("alarms", [])]
+            alarms = [
+                alarm
+                for item in data.get("alarms", [])
+                if (alarm := _stored_alarm(item)) is not None
+            ]
             book = cls(bool(data.get("enabled", True)), alarms)
             stored = data.get("sounds")
             for alarm_id, sound in (stored if isinstance(stored, dict) else {}).items():
@@ -211,12 +234,13 @@ class AlarmBook:
         if not self.enabled:
             return None
         found: tuple[Alarm, dt.datetime] | None = None
-        since = now - dt.timedelta(seconds=FIRED_GRACE_SECONDS) if just_due else now
+        grace = FIRED_GRACE_SECONDS if just_due else 0
+        since = dt.datetime.fromtimestamp(now.timestamp() - grace, tz=now.tzinfo)
         for alarm in self.alarms:
             if not alarm.enabled:
                 continue
             due = next_occurrence(alarm, since)
-            if due is not None and (found is None or due < found[1]):
+            if due is not None and (found is None or due.timestamp() < found[1].timestamp()):
                 found = (alarm, due)
         return found
 

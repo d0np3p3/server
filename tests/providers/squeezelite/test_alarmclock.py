@@ -90,6 +90,55 @@ def test_the_alarm_stays_at_its_local_time_across_a_daylight_saving_change() -> 
     assert saturday.utcoffset() == dt.timedelta(hours=-5)
 
 
+def test_an_alarm_in_the_hour_that_the_clocks_repeat_is_due_once() -> None:
+    """The clocks go back at 02:00 on 1 November 2026, so 01:30 comes twice: only the first one counts."""
+    alarm = ac.Alarm("a", 90 * 60)
+    before = dt.datetime(2026, 11, 1, 1, 0, tzinfo=CHICAGO)
+    first = ac.next_occurrence(alarm, before)
+    assert first is not None
+    assert first.timestamp() - before.timestamp() == 30 * 60
+    # an hour and a half later the clock shows 01:00 and more again
+    for minutes in (31, 60, 75, 95):
+        later = dt.datetime.fromtimestamp(before.timestamp() + minutes * 60, tz=CHICAGO)
+        due = ac.next_occurrence(alarm, later)
+        assert due == dt.datetime(2026, 11, 2, 1, 30, tzinfo=CHICAGO)
+
+
+def test_an_alarm_in_the_hour_that_the_clocks_skip_is_due_an_hour_later() -> None:
+    """The clocks go forward at 02:00 on 14 March 2027, so there is no 02:30: the alarm is due at 03:30."""
+    alarm = ac.Alarm("a", 150 * 60)
+    for hour, minute in ((1, 30), (3, 0), (3, 29)):
+        now = dt.datetime(2027, 3, 14, hour, minute, tzinfo=CHICAGO)
+        due = ac.next_occurrence(alarm, now)
+        assert due is not None
+        assert (due.day, due.hour, due.minute) == (14, 3, 30)
+    # just after the change the grace of an alarm at that very moment holds as well
+    at_three = ac.AlarmBook(True, [ac.Alarm("b", 3 * HOUR)])
+    found = at_three.next_alarm(dt.datetime(2027, 3, 14, 3, 0, 5, tzinfo=CHICAGO))
+    assert found is not None
+    assert found[1].day == 14
+
+
+def test_a_damaged_alarm_does_not_take_the_others_along() -> None:
+    """Too few days, a field of another version, and an entry that is no alarm."""
+    stored = json.dumps(
+        {
+            "alarms": [
+                {"id": "short", "time": 7 * HOUR, "days": "011"},
+                {"id": "newer", "time": 8 * HOUR, "days": "1111111", "fade": 5},
+                {"id": "no time"},
+                "nonsense",
+            ]
+        }
+    )
+    book = ac.AlarmBook.load(_mass({("p1", "alarms"): stored}), "p1")
+    assert [(alarm.id, alarm.days) for alarm in book.alarms] == [
+        ("short", "0110000"),
+        ("newer", "1111111"),
+    ]
+    assert book.next_alarm(NOW) is not None
+
+
 def test_the_alarms_are_stored_and_read_back_with_the_players_settings() -> None:
     """One JSON text per player, with the All Alarms switch."""
     mass = _mass()
